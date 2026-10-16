@@ -102,3 +102,12 @@ func readOCILayoutRoot(layoutDir string) (*ocispec.Descriptor, error) {
 	root.Annotations = nil
 	return &root, nil
 }
+
+// Platforms returns the platforms of the image stored under root.
+func (s *LocalBlobStore) Platforms(ctx context.Context, root *ocispec.Descriptor) ([]ocispec.Platform, error) {
+	found, err := images.Platforms(ctx, s.cs, *root)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read platforms of image %s: %w", root.Digest, err)
+	}
+	return found, nil
+}

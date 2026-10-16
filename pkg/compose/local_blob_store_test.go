@@ -122,6 +122,13 @@ func TestLocalBlobStoreIngestOCILayout(t *testing.T) {
 			t.Errorf("blob %s is not in the store: %s", d, err)
 		}
 	}
+	found, err := s.Platforms(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 2 || found[0].Architecture != "amd64" || found[1].Architecture != "arm64" {
+		t.Errorf("unexpected platforms: %+v", found)
+	}
 }
 
 func TestLocalBlobStoreIngestOCILayoutRejectsCorruptBlob(t *testing.T) {
