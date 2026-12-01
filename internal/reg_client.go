@@ -32,7 +32,17 @@ type RegistryClient struct {
 func ResolveAuthConfig(ctx context.Context, index *registrytypes.IndexInfo) registrytypes.AuthConfig {
 	cfg := config.LoadDefaultConfigFile(os.Stderr)
 	a, _ := cfg.GetAuthConfig(registry.GetAuthConfigKey(index))
-	return registrytypes.AuthConfig(a)
+	// Copy field by field: a direct struct conversion breaks whenever the CLI's
+	// config AuthConfig and the API's registry.AuthConfig differ (e.g. the
+	// deprecated Email field was removed from the CLI type in docker/cli v29).
+	return registrytypes.AuthConfig{
+		Username:      a.Username,
+		Password:      a.Password,
+		Auth:          a.Auth,
+		ServerAddress: a.ServerAddress,
+		IdentityToken: a.IdentityToken,
+		RegistryToken: a.RegistryToken,
+	}
 }
 
 func NewRegistryClient() RegistryClient {
