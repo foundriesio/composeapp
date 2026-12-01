@@ -55,7 +55,7 @@ func layer(state compose.ImageLoadState, image, id string, current, total, size 
 func table(drawn int, rows ...string) string {
 	var b strings.Builder
 	if drawn > 0 {
-		b.WriteString(fmt.Sprintf("\033[%dA", drawn))
+		fmt.Fprintf(&b, "\033[%dA", drawn)
 	}
 	for _, row := range rows {
 		b.WriteString(cl + row + "\n")
