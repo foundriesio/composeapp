@@ -1,3 +1,12 @@
+composectl (97.0.2) unstable; urgency=medium
+
+  [ Eric Bode ]
+  * fix(registry): copy the registry AuthConfig field by field
+  * style(update): print the cursor-up escape with fmt.Fprintf
+  * ci: bump golangci-lint to v2.15.0
+
+ -- Mike Sul <bot@foundries.io>  Mon, 07 Dec 2026 11:17:09 +0000
+
 composectl (97.0.1) unstable; urgency=medium
 
   * debian: accept docker-ce in place of docker.io
