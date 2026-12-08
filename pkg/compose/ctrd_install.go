@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -487,7 +488,7 @@ func (c *ctrdClient) firstMissingSnapshot(ctx context.Context, chainIDs []digest
 
 // putImage puts the layers from first on, the config, the manifest and, when the image is pinned
 // by one, the index into the content store. The manifest gets no layer labels: only the lease holds
-// the layers. WriteBlob leaves the labels of a blob that already exists as they are.
+// the layers. A blob that already exists gets these labels added to its own.
 func (c *ctrdClient) putImage(ctx context.Context, img *ctrdImage, blobsRoot string, first int) error {
 	if err := c.linkLayers(ctx, img.layers[first:], blobsRoot); err != nil {
 		return err
@@ -634,20 +635,37 @@ func checkBlob(path string, desc ocispec.Descriptor) error {
 	return nil
 }
 
-// writeBlob writes the store blob of desc to the content store; a blob the content store has
-// already is left as it is.
+// writeBlob writes the store blob of desc to the content store with the labels.
 func (c *ctrdClient) writeBlob(ctx context.Context, blobsRoot string, desc ocispec.Descriptor, labels map[string]string) error {
 	f, err := os.Open(filepath.Join(blobsRoot, desc.Digest.Encoded()))
 	if err != nil {
 		return fmt.Errorf("failed to open blob: %w", err)
 	}
 	defer f.Close()
+	return writeLabeledBlob(ctx, c.ContentStore(), f, desc, labels)
+}
+
+// writeLabeledBlob writes a blob and adds the labels to it. WriteBlob leaves an existing blob's
+// labels as they are, and dockerd on overlay2 leaves manifests without gc.ref labels: GC would
+// drop their configs once the install lease is gone.
+func writeLabeledBlob(ctx context.Context, cs content.Store, r io.Reader, desc ocispec.Descriptor,
+	labels map[string]string) error {
 	var opts []content.Opt
 	if labels != nil {
 		opts = append(opts, content.WithLabels(labels))
 	}
-	if err := content.WriteBlob(ctx, c.ContentStore(), "composectl-"+desc.Digest.String(), f, desc, opts...); err != nil {
+	if err := content.WriteBlob(ctx, cs, "composectl-"+desc.Digest.String(), r, desc, opts...); err != nil {
 		return fmt.Errorf("failed to write blob %s to containerd: %w", desc.Digest, err)
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	fieldpaths := make([]string, 0, len(labels))
+	for key := range labels {
+		fieldpaths = append(fieldpaths, "labels."+key)
+	}
+	if _, err := cs.Update(ctx, content.Info{Digest: desc.Digest, Labels: labels}, fieldpaths...); err != nil {
+		return fmt.Errorf("failed to label blob %s in containerd: %w", desc.Digest, err)
 	}
 	return nil
 }
