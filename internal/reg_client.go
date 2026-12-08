@@ -141,14 +141,13 @@ type repositoryEndpoint struct {
 	endpoint registry.APIEndpoint
 }
 
-// Name returns the repository name
+// Name returns the repository name as the registry knows it, i.e. the
+// path without the registry hostname. Registries address repositories
+// by this name in request URLs and token scopes. The docker registry
+// package used to flag endpoints that need the hostname trimmed
+// (APIEndpoint.TrimHostname), but it trims unconditionally since v26.
 func (r repositoryEndpoint) Name() string {
-	repoName := r.info.Name.Name()
-	// If endpoint does not support CanonicalName, use the RemoteName instead
-	if r.endpoint.TrimHostname {
-		repoName = reference.Path(r.info.Name)
-	}
-	return repoName
+	return reference.Path(r.info.Name)
 }
 
 // BaseURL returns the endpoint url
