@@ -3,7 +3,7 @@ package update
 import (
 	"context"
 	"fmt"
-	dockertypes "github.com/docker/docker/api/types"
+	imagetypes "github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	"math"
@@ -62,14 +62,14 @@ func (u *runnerImpl) cancel(ctx context.Context) (err error) {
 }
 
 func removeLoadedImages(ctx context.Context, cli *client.Client, imageTags map[string]struct{}) error {
-	images, err := cli.ImageList(ctx, dockertypes.ImageListOptions{All: true})
+	images, err := cli.ImageList(ctx, imagetypes.ListOptions{All: true})
 	if err != nil {
 		return err
 	}
 	for _, image := range images {
 		for _, imageTag := range image.RepoTags {
 			if _, ok := imageTags[imageTag]; ok {
-				_, err = cli.ImageRemove(ctx, image.ID, dockertypes.ImageRemoveOptions{Force: true})
+				_, err = cli.ImageRemove(ctx, image.ID, imagetypes.RemoveOptions{Force: true})
 				if err != nil {
 					return err
 				}
