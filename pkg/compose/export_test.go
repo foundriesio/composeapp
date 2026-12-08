@@ -61,3 +61,12 @@ func LayerDescriptorsOf(ctx context.Context, app App, provider BlobProvider) ([]
 	}
 	return out, nil
 }
+
+// ImageBlobsOf returns the platform manifest and the config of the app's first image.
+func ImageBlobsOf(ctx context.Context, app App, provider BlobProvider) (manifest, config ocispec.Descriptor, err error) {
+	imgs, err := ctrdImagesOf(ctx, app, provider)
+	if err != nil {
+		return manifest, config, err
+	}
+	return imgs[0].manifest, imgs[0].config, nil
+}

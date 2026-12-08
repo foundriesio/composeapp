@@ -243,6 +243,43 @@ func TestCtrdInstallLinksLayers(t *testing.T) {
 	}
 }
 
+// TestCtrdInstallLabelsExistingManifest: a manifest dockerd on overlay2 left without gc.ref labels
+// gets them on install, so its config survives GC.
+func TestCtrdInstallLabelsExistingManifest(t *testing.T) {
+	c := ctrdRig(t)
+	ctx := context.Background()
+	cfg := f.NewTestConfig(t)
+	app, tree, _ := linkRig(t, cfg)
+	defer app.Remove(t)
+	manifest, config, err := compose.ImageBlobsOf(ctx, tree, compose.NewStoreBlobProvider(cfg.GetBlobsRoot()))
+	f.Check(t, err)
+	cs, ls := c.ContentStore(), c.LeasesService()
+
+	// Leave the manifest as dockerd does: under its own lease, with only a source label.
+	lease, err := ls.Create(ctx, leases.WithRandomID())
+	f.Check(t, err)
+	defer func() { _ = ls.Delete(ctx, lease, leases.SynchronousDelete) }()
+	data, err := os.ReadFile(filepath.Join(cfg.GetBlobsRoot(), manifest.Digest.Encoded()))
+	f.Check(t, err)
+	f.Check(t, content.WriteBlob(leases.WithLease(ctx, lease.ID), cs, "dockerd-"+manifest.Digest.String(),
+		bytes.NewReader(data), manifest,
+		content.WithLabels(map[string]string{"containerd.io/distribution.source.registry:5000": "factory"})))
+
+	f.Check(t, compose.InstallImagesCtrd(ctx, c, tree, cfg, nil))
+	defer deleteImage(t, c, tree)
+	// Drop the leftover's lease, which runs GC.
+	f.Check(t, ls.Delete(ctx, lease, leases.SynchronousDelete))
+
+	info, err := cs.Info(ctx, manifest.Digest)
+	f.Check(t, err)
+	if got := info.Labels["containerd.io/gc.ref.content.config"]; got != config.Digest.String() {
+		t.Fatalf("manifest config label %q, want %s; labels %v", got, config.Digest, info.Labels)
+	}
+	if _, err := cs.Info(ctx, config.Digest); err != nil {
+		t.Fatalf("the image config was collected: %v", err)
+	}
+}
+
 // installLeasesOf returns the install leases dockerd's containerd holds.
 func installLeasesOf(t *testing.T, c *compose.CtrdClient) []leases.Lease {
 	t.Helper()
