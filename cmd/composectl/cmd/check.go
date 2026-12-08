@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/containerd/containerd/platforms"
 	"github.com/containerd/containerd/reference"
-	"github.com/containerd/containerd/reference/docker"
+	"github.com/containerd/platforms"
+	distref "github.com/distribution/reference"
 	imagetypes "github.com/docker/docker/api/types/image"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	v1 "github.com/foundriesio/composeapp/pkg/compose/v1"
@@ -263,8 +263,8 @@ func checkIfInstalled(ctx context.Context, appRefs []string, blobProvider compos
 					taggedUri := s.Locator + ":" + (s.Digest().Encoded())[:7]
 					if !installedImages[taggedUri] {
 						// Check familiar name
-						if anyRef, err := docker.ParseAnyReference(imageUri); err == nil {
-							familiarRef := docker.FamiliarString(anyRef)
+						if anyRef, err := distref.ParseAnyReference(imageUri); err == nil {
+							familiarRef := distref.FamiliarString(anyRef)
 							if !installedImages[familiarRef] {
 								missingImages = append(missingImages, imageUri)
 							}

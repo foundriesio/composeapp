@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/containerd/containerd/platforms"
+	"github.com/containerd/platforms"
 	dockercfg "github.com/docker/cli/cli/config"
 	"github.com/foundriesio/composeapp/pkg/compose"
 )

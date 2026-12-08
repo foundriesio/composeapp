@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	composetypes "github.com/compose-spec/compose-go/types"
-	"github.com/containerd/containerd/platforms"
 	"github.com/containerd/containerd/reference"
+	"github.com/containerd/platforms"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"strings"
@@ -76,7 +76,9 @@ func ParseAppRef(ref string) (*AppRef, error) {
 		repo = appName[:i]
 		appName = appName[i+1:]
 	}
-	t, d := reference.SplitObject(s.Object)
+	d := s.Digest()
+	// what SplitObject returned: the object without its digest, trailing "@" kept
+	t := strings.TrimSuffix(s.Object, d.String())
 	return &AppRef{
 		Spec:   s,
 		Repo:   repo,
