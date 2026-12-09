@@ -32,6 +32,8 @@ const snapshotterPluginType = "io.containerd.snapshotter.v1"
 func GetDockerClient(dockerHost string) (*dockerclient.Client, error) {
 	opts := []dockerclient.Opt{
 		dockerclient.FromEnv,
+		// Talk the daemon's API version when it is older than the client's.
+		dockerclient.WithAPIVersionNegotiation(),
 	}
 	if len(dockerHost) > 0 {
 		opts = append(opts, dockerclient.WithHost(dockerHost))
