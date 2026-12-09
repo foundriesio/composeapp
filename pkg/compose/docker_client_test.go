@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	dockertypes "github.com/docker/docker/api/types"
 	dockerclient "github.com/docker/docker/client"
 )
 
@@ -151,5 +153,71 @@ func TestIsLocalDockerHost(t *testing.T) {
 		if got := isLocalDockerHost(host); got != want {
 			t.Errorf("isLocalDockerHost(%q) = %v, want %v", host, got, want)
 		}
+	}
+}
+
+// fakeDockerd is a daemon that speaks the given API version: it advertises it on `/_ping` and
+// answers an image list. It returns the daemon address and a function that reports the method
+// and path of every request received so far.
+func fakeDockerd(t *testing.T, apiVersion string) (string, func() []string) {
+	var mu sync.Mutex
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path == "/_ping" {
+			w.Header().Set("API-Version", apiVersion)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "[]")
+	}))
+	t.Cleanup(srv.Close)
+	return "tcp://" + srv.Listener.Addr().String(), func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), requests...)
+	}
+}
+
+// A daemon older than the client rejects the client's own API version, so the client has to ask
+// the daemon for its version and talk that one.
+func TestGetDockerClientNegotiatesAPIVersion(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CERT_PATH", "")
+	t.Setenv("DOCKER_API_VERSION", "")
+	host, requests := fakeDockerd(t, "1.40")
+	cli, err := GetDockerClient(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	if _, err := cli.ImageList(context.Background(), dockertypes.ImageListOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := requests()
+	if want := "GET /v1.40/images/json"; got[len(got)-1] != want {
+		t.Fatalf("the image list must use the daemon's API version: want %q, got %q", want, got)
+	}
+}
+
+// DOCKER_API_VERSION pins the API version, so the daemon is not asked for its own.
+func TestGetDockerClientHonorsAPIVersionEnv(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_CERT_PATH", "")
+	t.Setenv("DOCKER_API_VERSION", "1.42")
+	host, requests := fakeDockerd(t, "1.40")
+	cli, err := GetDockerClient(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	if _, err := cli.ImageList(context.Background(), dockertypes.ImageListOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := requests()
+	if want := "GET /v1.42/images/json"; len(got) != 1 || got[0] != want {
+		t.Fatalf("the pinned API version must be used without a ping: want [%q], got %q", want, got)
 	}
 }
