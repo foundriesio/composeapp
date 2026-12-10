@@ -5,7 +5,7 @@ Maintainer: Foundries Team <support@foundries.io>
 Uploaders: Andy Doan <andy@foundries.io>, Andre Detsch <andre.detsch@foundries.io>, Mykhaylo Sul <mike.sul@foundries.io>
 Rules-Requires-Root: no
 Build-Depends: debhelper-compat (= 13),
-               golang
+               golang-1.26-go
 Testsuite: autopkgtest-pkg-go
 Standards-Version: 4.7.0
 Vcs-Browser: htps://github.com/foundriesio/composeapp

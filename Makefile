@@ -13,7 +13,7 @@ bd = bin
 exe = composectl
 linter = golangci-lint
 
-DEB_IMAGE ?= ghcr.io/foundriesio/debuild-go-min:trixie
+DEB_IMAGE ?= ghcr.io/foundriesio/debuild-go-min:trixie-go1.26
 DEB_DOCKERFILE ?= debian/Dockerfile
 DEB_OUT_DIR ?= $(bd)/deb
 
