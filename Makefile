@@ -3,7 +3,6 @@
 GO ?= go
 GOBUILDFLAGS ?=
 LDFLAGS ?=
-MODVER ?= 1.20
 DOCKERCFGDIR ?=
 STOREROOT ?=
 COMPOSEROOT ?=
@@ -72,7 +71,7 @@ check: format
 	$(linter) run
 
 tidy-mod:
-	go mod tidy -go=$(MODVER)
+	go mod tidy
 
 # the followinf targets should be run only in the dev container
 preload-images:
