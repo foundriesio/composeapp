@@ -110,3 +110,25 @@ func TestImageTreeWalk(t *testing.T) {
 		}
 	}
 }
+
+// skopeo 1.25 writes the media type into the index of an OCI layout; its manifests have no platform.
+func TestImageTreeOfSkopeoLayout(t *testing.T) {
+	manifestDigest := digest.FromBytes([]byte(imageManifest))
+	index := fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json",`+
+		`"manifests":[{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"%s","size":%d}]}`,
+		manifestDigest, len(imageManifest))
+	indexDigest := digest.FromBytes([]byte(index))
+	blobProvider := NewMemoryBlobProvider(map[digest.Digest][]byte{
+		indexDigest:    []byte(index),
+		manifestDigest: []byte(imageManifest),
+	})
+	platformMatcher := platforms.OnlyStrict(specs.Platform{Architecture: "arm64", OS: "linux"})
+	imageTree, err := LoadImageTree(context.Background(), blobProvider, platformMatcher, "host/factory/app@"+indexDigest.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(imageTree.Children) != 1 || imageTree.Children[0].Descriptor.Digest != manifestDigest {
+		t.Fatalf("expected the layout's one manifest, got %d children", len(imageTree.Children))
+	}
+	(*ImageTree)(imageTree).Print()
+}

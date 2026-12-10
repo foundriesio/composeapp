@@ -77,7 +77,11 @@ func (t *ImageTree) Print(initDepth ...int) {
 			}
 			fmt.Printf("%*s%s: %s, %d\n", printDepth, "|—>", rootType, id, node.Descriptor.Size)
 		} else if depth == 1 && rootType == "index" {
-			fmt.Printf("%*smanifest: %s, %s, %d\n", printDepth, " ", node.Descriptor.Digest.String(), node.Descriptor.Platform.Architecture, node.Descriptor.Size)
+			arch := ""
+			if node.Descriptor.Platform != nil {
+				arch = node.Descriptor.Platform.Architecture
+			}
+			fmt.Printf("%*smanifest: %s, %s, %d\n", printDepth, " ", node.Descriptor.Digest.String(), arch, node.Descriptor.Size)
 		} else {
 			if images.IsConfigType(node.Descriptor.MediaType) {
 				fmt.Printf("%*sconfig: %s, %d\n", printDepth, " ", node.Descriptor.Digest.String(), node.Descriptor.Size)
@@ -147,7 +151,8 @@ func LoadImageTree(ctx context.Context, provider BlobProvider, platform platform
 
 	for _, c := range childrenDescs {
 		var grandchildren []*TreeNode
-		if imageRoot.Type != BlobTypeSkopeoImageIndex && !platform.Match(*c.Platform) {
+		// newer skopeo declares the index media type but still sets no platform
+		if imageRoot.Type != BlobTypeSkopeoImageIndex && c.Platform != nil && !platform.Match(*c.Platform) {
 			continue
 		}
 		manifestRef := rootRef.GetBlobRef(c.Digest)
