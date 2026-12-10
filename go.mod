@@ -1,6 +1,6 @@
 module github.com/foundriesio/composeapp
 
-go 1.22.12
+go 1.26.0
 
 require (
 	github.com/compose-spec/compose-go v1.20.2
