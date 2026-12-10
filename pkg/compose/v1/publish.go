@@ -426,9 +426,9 @@ func pinServiceImages(ctx context.Context,
 				if i != 0 {
 					fmt.Printf(", ")
 				}
-				fmt.Printf(m.Platform.Architecture)
+				fmt.Print(m.Platform.Architecture)
 				if m.Platform.Architecture == "arm" {
-					fmt.Printf(m.Platform.Variant)
+					fmt.Print(m.Platform.Variant)
 				}
 			}
 		case *schema2.DeserializedManifest:
