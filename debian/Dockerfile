@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
  && rm -rf /var/lib/apt/lists/*
 
-ARG GOLANGCI_LINT_VERSION=2.1.6
+ARG GOLANGCI_LINT_VERSION=2.15.0
 ARG TARGETARCH
 
 RUN curl -sL https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${TARGETARCH}.tar.gz \

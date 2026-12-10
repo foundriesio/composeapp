@@ -26,6 +26,11 @@ jobs:
     permissions:
       contents: write
     runs-on: ${{ matrix.hosts.os }}
+    env:
+      # A local tag makes `make deb-image` use the image built below instead
+      # of pulling the prebuilt ghcr.io one, whose golangci-lint lags behind
+      # the Go version required by go.mod.
+      DEB_IMAGE: composectl-debuild:release
 
     steps:
       - name: Checkout code
@@ -33,17 +38,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Login to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Set up golang
         uses: actions/setup-go@v6
         with:
-          go-version: "1.24"
+          go-version: "1.25"
 
       - name: Hack around https://github.com/actions/checkout/issues/290
         run: |
@@ -67,6 +65,9 @@ jobs:
         with:
           name: composectl_${{ env.DEB_VERSION }}_linux_${{ matrix.hosts.arch }}
           path: bin/composectl_${{ env.DEB_VERSION }}_linux_${{ matrix.hosts.arch }}
+
+      - name: Build packaging image
+        run: docker build -t "$DEB_IMAGE" -f debian/Dockerfile .
 
       - name: Build debs
         run: |

@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/containerd/containerd/platforms"
 	"github.com/containerd/containerd/reference"
-	"github.com/containerd/containerd/reference/docker"
-	dockertypes "github.com/docker/docker/api/types"
+	"github.com/containerd/platforms"
+	distref "github.com/distribution/reference"
+	imagetypes "github.com/docker/docker/api/types/image"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	v1 "github.com/foundriesio/composeapp/pkg/compose/v1"
 	"github.com/spf13/cobra"
@@ -236,7 +236,7 @@ func checkIfInstalled(ctx context.Context, appRefs []string, blobProvider compos
 	if err != nil {
 		return nil, err
 	}
-	images, err := cli.ImageList(ctx, dockertypes.ImageListOptions{All: true})
+	images, err := cli.ImageList(ctx, imagetypes.ListOptions{All: true})
 	if err != nil {
 		return nil, err
 	}
@@ -263,8 +263,8 @@ func checkIfInstalled(ctx context.Context, appRefs []string, blobProvider compos
 					taggedUri := s.Locator + ":" + (s.Digest().Encoded())[:7]
 					if !installedImages[taggedUri] {
 						// Check familiar name
-						if anyRef, err := docker.ParseAnyReference(imageUri); err == nil {
-							familiarRef := docker.FamiliarString(anyRef)
+						if anyRef, err := distref.ParseAnyReference(imageUri); err == nil {
+							familiarRef := distref.FamiliarString(anyRef)
 							if !installedImages[familiarRef] {
 								missingImages = append(missingImages, imageUri)
 							}

@@ -5,10 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/containerd/containerd/content/local"
-	"github.com/containerd/containerd/platforms"
 	"github.com/containerd/containerd/reference"
-	"github.com/containerd/containerd/reference/docker"
-	dockertypes "github.com/docker/docker/api/types"
+	"github.com/containerd/platforms"
+	distref "github.com/distribution/reference"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	dockerClient "github.com/docker/docker/client"
@@ -373,7 +372,7 @@ func GetInstalledImages(ctx context.Context, cfg *Config) (*InstalledImagesInfo,
 		return nil, err
 	}
 	// curl --unix-socket /var/run/docker.sock http://localhost/images/json?all=1
-	images, err := cli.ImageList(ctx, dockertypes.ImageListOptions{All: true})
+	images, err := cli.ImageList(ctx, image.ListOptions{All: true})
 	if err != nil {
 		return nil, err
 	}
@@ -451,11 +450,11 @@ func checkImageInstallation(installedImages *InstalledImagesInfo, uri string) (b
 
 	// Check familiar name for both, the digest and tag references/URIs
 	for _, u := range []string{uri, taggedUri} {
-		anyRef, err := docker.ParseAnyReference(u)
+		anyRef, err := distref.ParseAnyReference(u)
 		if err != nil {
 			return false, err
 		}
-		familiarRef := docker.FamiliarString(anyRef)
+		familiarRef := distref.FamiliarString(anyRef)
 		if _, ok := installedImages.InstalledImageRefs[familiarRef]; ok {
 			return true, nil
 		}

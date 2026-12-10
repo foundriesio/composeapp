@@ -3,9 +3,9 @@ package e2e_tests
 import (
 	"context"
 	"fmt"
-	"github.com/containerd/containerd/platforms"
-	"github.com/docker/docker/api/types"
+	"github.com/containerd/platforms"
 	"github.com/docker/docker/api/types/filters"
+	imagetypes "github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	v1 "github.com/foundriesio/composeapp/pkg/compose/v1"
@@ -66,7 +66,7 @@ func loadImages(t *testing.T, ctx context.Context, cli *client.Client, app compo
 	err := compose.LoadImages(ctx, cli, app, layersRoot, options...)
 	f.Check(t, err)
 
-	dockerImages, err := cli.ImageList(context.Background(), types.ImageListOptions{All: true})
+	dockerImages, err := cli.ImageList(context.Background(), imagetypes.ListOptions{All: true})
 	f.Check(t, err)
 	var dockerImageMap = make(map[string]string)
 	for _, di := range dockerImages {
@@ -109,7 +109,7 @@ func loadImages(t *testing.T, ctx context.Context, cli *client.Client, app compo
 				continue
 			}
 			if _, ok := deletedImages[imageID]; !ok {
-				_, err = cli.ImageRemove(context.Background(), imageID, types.ImageRemoveOptions{Force: true})
+				_, err = cli.ImageRemove(context.Background(), imageID, imagetypes.RemoveOptions{Force: true})
 				if err != nil {
 					t.Fatal(err)
 				}

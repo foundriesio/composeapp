@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/containerd/containerd/reference/docker"
-	"github.com/docker/docker/api/types"
+	distref "github.com/distribution/reference"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
@@ -101,7 +100,7 @@ func UninstallApps(ctx context.Context, cfg *Config, appRefs []string, options .
 
 		var err error
 		var allImages []image.Summary
-		if allImages, err = cli.ImageList(ctx, types.ImageListOptions{All: true}); err != nil {
+		if allImages, err = cli.ImageList(ctx, image.ListOptions{All: true}); err != nil {
 			return fmt.Errorf("failed to list images: %w", err)
 		}
 
@@ -110,7 +109,7 @@ func UninstallApps(ctx context.Context, cfg *Config, appRefs []string, options .
 			imagesNotInUse[img.ID] = img
 		}
 
-		var allContainers []types.Container
+		var allContainers []container.Summary
 		if allContainers, err = cli.ContainerList(ctx, container.ListOptions{All: true}); err != nil {
 			return fmt.Errorf("failed to list containers: %w", err)
 		}
@@ -123,7 +122,7 @@ func UninstallApps(ctx context.Context, cfg *Config, appRefs []string, options .
 			// Remove all images that are not in use by any container.
 			for imgID := range imagesNotInUse {
 				// TODO: print debug message about which image is being removed and any error that occurs during removal.
-				_, _ = cli.ImageRemove(ctx, imgID, types.ImageRemoveOptions{Force: true, PruneChildren: true})
+				_, _ = cli.ImageRemove(ctx, imgID, image.RemoveOptions{Force: true, PruneChildren: true})
 			}
 		case PruneTypeOnlyAppImages:
 			// Build a map of image refs to image summary for images that are not in use by any container.
@@ -132,9 +131,9 @@ func UninstallApps(ctx context.Context, cfg *Config, appRefs []string, options .
 			setAllImageRefVariants := func(ref string) {
 				imageRefsNotInUse[ref] = imagesNotInUse[ref]
 				// Make sure to consider all variants of the same image ref, "normalized" and "familiar"
-				if anyRef, err := docker.ParseAnyReference(ref); err == nil {
+				if anyRef, err := distref.ParseAnyReference(ref); err == nil {
 					imageRefsNotInUse[anyRef.String()] = imagesNotInUse[ref]
-					if familiarRef := docker.FamiliarString(anyRef); len(familiarRef) > 0 {
+					if familiarRef := distref.FamiliarString(anyRef); len(familiarRef) > 0 {
 						imageRefsNotInUse[familiarRef] = imagesNotInUse[ref]
 					}
 				}
@@ -187,7 +186,7 @@ func removeAppImageRefs(ctx context.Context, apps []App, cli *client.Client, ima
 	for _, ref := range imageRefsToPrune {
 		if _, notInUse := imageRefsNotInUse[ref]; notInUse {
 			// TODO: print debug message about which image is being removed and any error that occurs during removal.
-			_, _ = cli.ImageRemove(ctx, ref, types.ImageRemoveOptions{Force: false, PruneChildren: true})
+			_, _ = cli.ImageRemove(ctx, ref, image.RemoveOptions{Force: false, PruneChildren: true})
 		}
 	}
 }

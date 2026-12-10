@@ -3,10 +3,10 @@ package compose
 import (
 	"context"
 	"fmt"
-	"github.com/containerd/containerd/platforms"
+	"github.com/containerd/platforms"
 	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/archive"
 	"github.com/foundriesio/composeapp/internal/progress"
+	"github.com/moby/go-archive"
 	"os"
 	"path"
 )

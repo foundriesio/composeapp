@@ -15,9 +15,9 @@ import (
 	composetypes "github.com/compose-spec/compose-go/types"
 	"github.com/containerd/containerd/errdefs"
 	"github.com/containerd/containerd/images"
-	"github.com/containerd/containerd/platforms"
-	"github.com/docker/docker/pkg/archive"
+	"github.com/containerd/platforms"
 	"github.com/foundriesio/composeapp/pkg/compose"
+	"github.com/moby/go-archive/compression"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/sirupsen/logrus"
@@ -455,7 +455,7 @@ func readCompose(ctx context.Context, provider compose.BlobProvider, app *appCtx
 // it reads src to its end, because a verifying reader checks the blob digest and size only at
 // EOF, and the archive can end before the blob does.
 func walkVerifiedTar(src io.Reader, fn func(hdr *tar.Header, tr io.Reader) error) error {
-	r, err := archive.DecompressStream(src)
+	r, err := compression.DecompressStream(src)
 	if err != nil {
 		return err
 	}

@@ -206,7 +206,7 @@ func LoadImages(ctx context.Context,
 	if isCtrd && options.ProgressReporter != nil {
 		options.ProgressReporter.Update(LoadImageProgress{State: ImageLoadStateImageLoading, ImageID: imageURIs[0].URI})
 	}
-	r, err := client.ImageLoad(ctx, ts.Reader(), false)
+	r, err := client.ImageLoad(ctx, ts.Reader())
 	if err != nil {
 		return err
 	}
