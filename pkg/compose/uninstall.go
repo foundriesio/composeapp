@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/containerd/containerd/reference/docker"
+	"github.com/distribution/reference"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
@@ -131,9 +131,9 @@ func UninstallApps(ctx context.Context, cfg *Config, appRefs []string, options .
 			setAllImageRefVariants := func(ref string) {
 				imageRefsNotInUse[ref] = imagesNotInUse[ref]
 				// Make sure to consider all variants of the same image ref, "normalized" and "familiar"
-				if anyRef, err := docker.ParseAnyReference(ref); err == nil {
+				if anyRef, err := reference.ParseAnyReference(ref); err == nil {
 					imageRefsNotInUse[anyRef.String()] = imagesNotInUse[ref]
-					if familiarRef := docker.FamiliarString(anyRef); len(familiarRef) > 0 {
+					if familiarRef := reference.FamiliarString(anyRef); len(familiarRef) > 0 {
 						imageRefsNotInUse[familiarRef] = imagesNotInUse[ref]
 					}
 				}
