@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/containerd/containerd/platforms"
+	"github.com/containerd/platforms"
 	"os"
 	"os/exec"
 	"strings"
