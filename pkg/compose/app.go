@@ -76,12 +76,12 @@ func ParseAppRef(ref string) (*AppRef, error) {
 		repo = appName[:i]
 		appName = appName[i+1:]
 	}
-	t, d := reference.SplitObject(s.Object)
+	d := s.Digest()
 	return &AppRef{
 		Spec:   s,
 		Repo:   repo,
 		Name:   appName,
-		Tag:    t,
+		Tag:    strings.TrimSuffix(s.Object, d.String()),
 		Digest: d,
 	}, nil
 }
