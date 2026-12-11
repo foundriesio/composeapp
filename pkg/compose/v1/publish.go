@@ -17,8 +17,9 @@ import (
 	"github.com/docker/distribution/manifest/manifestlist"
 	"github.com/docker/distribution/manifest/ocischema"
 	"github.com/docker/distribution/manifest/schema2"
-	"github.com/docker/docker/pkg/archive"
 	"github.com/foundriesio/composeapp/pkg/compose"
+	"github.com/moby/go-archive"
+	"github.com/moby/go-archive/compression"
 	"gopkg.in/yaml.v3"
 	"hash"
 	"io"
@@ -269,7 +270,7 @@ func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string,
 			" max allowed: %d, size: %d", AppComposeMaxSize, len(composeContent))
 	}
 	reader, err := archive.TarWithOptions(appDir, &archive.TarOptions{
-		Compression:     archive.Uncompressed,
+		Compression:     compression.None,
 		ExcludePatterns: getIgnores(appDir),
 	})
 	if err != nil {
