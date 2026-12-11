@@ -3,7 +3,7 @@ package compose
 import (
 	"context"
 	"fmt"
-	"github.com/containerd/containerd/platforms"
+	"github.com/containerd/platforms"
 	"github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go/v1"
 	"testing"

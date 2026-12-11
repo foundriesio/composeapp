@@ -15,7 +15,7 @@ import (
 	composetypes "github.com/compose-spec/compose-go/types"
 	"github.com/containerd/containerd/errdefs"
 	"github.com/containerd/containerd/images"
-	"github.com/containerd/containerd/platforms"
+	"github.com/containerd/platforms"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	"github.com/moby/go-archive/compression"
 	"github.com/opencontainers/go-digest"

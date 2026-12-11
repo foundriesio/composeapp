@@ -2,7 +2,7 @@ package compose
 
 import (
 	"context"
-	"github.com/containerd/containerd/platforms"
+	"github.com/containerd/platforms"
 )
 
 func ListApps(ctx context.Context, cfg *Config) ([]App, error) {
