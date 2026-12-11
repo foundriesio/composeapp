@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/compose-spec/compose-go v1.20.2
 	github.com/containerd/containerd v1.7.15
+	github.com/containerd/platforms v0.2.1
 	github.com/distribution/reference v0.6.0
 	github.com/docker/cli v29.2.0+incompatible
 	github.com/docker/distribution v2.8.4-0.20260923142519-db037680f2ac+incompatible
