@@ -74,19 +74,24 @@ func publishApp(cmd *cobra.Command, appRef *compose.AppRef, archList []string, o
 			" intersection of all App's images architectures will be supported by App")
 	}
 
-	pinnedImages := map[string]digest.Digest{}
-	for _, uri := range opts.PinnedImageURIs {
-		named, err := reference.ParseNormalizedNamed(uri)
-		if err != nil {
-			DieNotNil(err, fmt.Sprintf("Invalid image URI specified in `pinned-images`; uri: %s, err: %s", uri, err.Error()))
-		}
-		if digested, ok := named.(reference.Digested); ok {
-			pinnedImages[named.Name()] = digested.Digest()
-		} else {
-			DieNotNil(errors.New("Image URI specified in `pinned-images` is not digested: " + uri))
-		}
-	}
-
+	pinnedImages, err := parsePinnedImages(opts.PinnedImageURIs)
+	DieNotNil(err)
 	DieNotNil(v1.DoPublish(cmd.Context(), appRef.Name, opts.ComposeFile, appRef.String(), opts.DigestFile,
 		opts.DryRun, archList, pinnedImages, opts.LayersMetaFile, opts.CreateAppLayersManifest))
+}
+
+func parsePinnedImages(uris []string) (map[string]digest.Digest, error) {
+	pinnedImages := map[string]digest.Digest{}
+	for _, uri := range uris {
+		named, err := reference.ParseNormalizedNamed(uri)
+		if err != nil {
+			return nil, fmt.Errorf("invalid image URI specified in `pinned-images`; uri: %s, err: %w", uri, err)
+		}
+		digested, ok := named.(reference.Digested)
+		if !ok {
+			return nil, errors.New("Image URI specified in `pinned-images` is not digested: " + uri)
+		}
+		pinnedImages[named.Name()] = digested.Digest()
+	}
+	return pinnedImages, nil
 }
