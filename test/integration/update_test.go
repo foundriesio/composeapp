@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/docker/docker/api/types"
+	dockerimage "github.com/docker/docker/api/types/image"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	v1 "github.com/foundriesio/composeapp/pkg/compose/v1"
 	"github.com/foundriesio/composeapp/pkg/update"
@@ -683,7 +683,7 @@ services:
 	cli, err := compose.GetDockerClient("")
 	f.Check(t, err)
 	defer cli.Close()
-	images, err := cli.ImageList(ctx, types.ImageListOptions{All: true})
+	images, err := cli.ImageList(ctx, dockerimage.ListOptions{All: true})
 	f.Check(t, err)
 	if len(images) != 0 {
 		for _, img := range images {
