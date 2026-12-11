@@ -8,7 +8,6 @@ import (
 	"github.com/containerd/containerd/platforms"
 	"github.com/containerd/containerd/reference"
 	"github.com/containerd/containerd/reference/docker"
-	dockertypes "github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	dockerClient "github.com/docker/docker/client"
@@ -373,7 +372,7 @@ func GetInstalledImages(ctx context.Context, cfg *Config) (*InstalledImagesInfo,
 		return nil, err
 	}
 	// curl --unix-socket /var/run/docker.sock http://localhost/images/json?all=1
-	images, err := cli.ImageList(ctx, dockertypes.ImageListOptions{All: true})
+	images, err := cli.ImageList(ctx, image.ListOptions{All: true})
 	if err != nil {
 		return nil, err
 	}

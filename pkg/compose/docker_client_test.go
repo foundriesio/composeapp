@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	dockertypes "github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/image"
 	dockerclient "github.com/docker/docker/client"
 )
 
@@ -193,7 +193,7 @@ func TestGetDockerClientNegotiatesAPIVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	if _, err := cli.ImageList(context.Background(), dockertypes.ImageListOptions{}); err != nil {
+	if _, err := cli.ImageList(context.Background(), image.ListOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	got := requests()
@@ -213,7 +213,7 @@ func TestGetDockerClientHonorsAPIVersionEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	if _, err := cli.ImageList(context.Background(), dockertypes.ImageListOptions{}); err != nil {
+	if _, err := cli.ImageList(context.Background(), image.ListOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	got := requests()
