@@ -30,6 +30,7 @@ type (
 		PinnedImageURIs         []string
 		LayersMetaFile          string
 		CreateAppLayersManifest bool
+		OutputDir               string
 	}
 )
 
@@ -46,6 +47,8 @@ func init() {
 	publishCmd.Flags().StringSliceVar(&opts.PinnedImageURIs, "pinned-images", nil, "A list of app images referred through digest URIs to pin app to")
 	publishCmd.Flags().StringVarP(&opts.LayersMetaFile, "layers-meta", "l", "", "Json file containing App layers' metadata (size, usage)")
 	publishCmd.Flags().BoolVar(&opts.CreateAppLayersManifest, "layers-manifest", false, "Add app layers manifests to the app manifest")
+
+	publishCmd.Flags().StringVar(&opts.OutputDir, "output-dir", "", "Add the app to the store at <dir>, which must be outside the app directory, instead of pushing it to the registry")
 
 	publishCmd.Run = func(cmd *cobra.Command, args []string) {
 		fmt.Println(banner)
@@ -74,6 +77,10 @@ func publishApp(cmd *cobra.Command, appRef *compose.AppRef, archList []string, o
 			" intersection of all App's images architectures will be supported by App")
 	}
 
+	if len(opts.OutputDir) > 0 && opts.CreateAppLayersManifest {
+		DieNotNil(errors.New("--layers-manifest cannot be used with --output-dir: layers manifests are pushed to the registry"))
+	}
+
 	pinnedImages := map[string]digest.Digest{}
 	for _, uri := range opts.PinnedImageURIs {
 		named, err := reference.ParseNormalizedNamed(uri)
@@ -88,5 +95,5 @@ func publishApp(cmd *cobra.Command, appRef *compose.AppRef, archList []string, o
 	}
 
 	DieNotNil(v1.DoPublish(cmd.Context(), appRef.Name, opts.ComposeFile, appRef.String(), opts.DigestFile,
-		opts.DryRun, archList, pinnedImages, opts.LayersMetaFile, opts.CreateAppLayersManifest))
+		opts.DryRun, archList, pinnedImages, opts.LayersMetaFile, opts.CreateAppLayersManifest, opts.OutputDir))
 }
