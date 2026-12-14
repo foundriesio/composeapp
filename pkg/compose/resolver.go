@@ -11,6 +11,7 @@ func NewResolver(authorizer docker.Authorizer, client *http.Client) remotes.Reso
 		Hosts: docker.ConfigureDefaultRegistries(
 			docker.WithAuthorizer(authorizer),
 			docker.WithClient(client),
+			docker.WithPlainHTTP(docker.MatchLocalhost),
 		),
 	})
 }

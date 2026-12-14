@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 )
@@ -120,4 +123,33 @@ func TestStoreFirstBlobProvider(t *testing.T) {
 			t.Fatal("expected no reader for a cancelled context")
 		}
 	})
+}
+
+func TestRemoteBlobProviderReadsLocalhostOverPlainHTTP(t *testing.T) {
+	data := []byte("blob served over plain http")
+	d := digest.FromBytes(data)
+	// httptest.NewServer speaks plain HTTP on 127.0.0.1.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/app/blobs/"+d.String() {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+
+	p := newRemoteBlobProvider(NewResolver(nil, NewHttpClient(5*time.Second, 5*time.Second)))
+	ref := strings.TrimPrefix(srv.URL, "http://") + "/app@" + d.String()
+	r, err := p.GetReadCloser(context.Background(), WithRef(ref), WithExpectedDigest(d), WithExpectedSize(int64(len(data))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("got %q, want %q", got, data)
+	}
 }
