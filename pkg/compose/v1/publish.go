@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/containerd/platforms"
 	"github.com/distribution/reference"
 	"github.com/docker/distribution"
 	"github.com/docker/distribution/manifest/manifestlist"
@@ -54,8 +55,10 @@ func loadProj(ctx context.Context, appName string, file string, content []byte) 
 	})
 }
 
+// DoPublish pushes the app to the registry of target or, if outputDir is set,
+// adds the app to the store at outputDir and pushes nothing.
 func DoPublish(ctx context.Context, appName string, file, target, digestFile string, dryRun bool, archList []string,
-	pinnedImages map[string]digest.Digest, layersMetaFile string, createAppLayersManifest bool) error {
+	pinnedImages map[string]digest.Digest, layersMetaFile string, createAppLayersManifest bool, outputDir string) error {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -113,7 +116,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	}
 
 	fmt.Println("= Publishing app...")
-	dgst, err := createAndPublishApp(ctx, config, target, dryRun, layerManifests, appLayersMetaBytes)
+	dgst, err := createAndPublishApp(ctx, config, target, dryRun, layerManifests, appLayersMetaBytes, outputDir)
 	if err != nil {
 		return err
 	}
@@ -142,7 +145,8 @@ func createAndPublishApp(ctx context.Context,
 	config map[string]interface{},
 	target string, dryRun bool,
 	layerManifests []distribution.Descriptor,
-	appLayersMetaData []byte) (string, error) {
+	appLayersMetaData []byte,
+	outputDir string) (string, error) {
 	pinned, err := yaml.Marshal(config)
 	if err != nil {
 		return "", err
@@ -169,10 +173,12 @@ func createAndPublishApp(ctx context.Context,
 		tag = tagged.Tag()
 	}
 
-	regc := internal.NewRegistryClient()
-	repo, err := regc.GetRepository(ctx, named)
-	if err != nil {
-		return "", err
+	var repo distribution.Repository
+	if len(outputDir) == 0 {
+		regc := internal.NewRegistryClient()
+		if repo, err = regc.GetRepository(ctx, named); err != nil {
+			return "", err
+		}
 	}
 
 	if dryRun {
@@ -187,7 +193,12 @@ func createAndPublishApp(ctx context.Context,
 		return "", nil
 	}
 
-	blobStore := repo.Blobs(ctx)
+	var blobStore internal.BlobStore
+	if len(outputDir) == 0 {
+		blobStore = repo.Blobs(ctx)
+	} else if blobStore, err = internal.NewDirBlobStore(outputDir); err != nil {
+		return "", err
+	}
 	desc, err := blobStore.Put(ctx, AppLayerMediaType, buff)
 	if err != nil {
 		return "", err
@@ -248,15 +259,29 @@ func createAndPublishApp(ctx context.Context,
 	if len(b) >= AppManifestMaxSize {
 		return "", fmt.Errorf("app manifest size (%d) exceeds the maximum size limit (%d)", len(b), AppManifestMaxSize)
 	}
-	svc, err := repo.Manifests(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-
-	putOptions := []distribution.ManifestServiceOption{distribution.WithTag(tag)}
-	digest, err := svc.Put(ctx, man, putOptions...)
-	if err != nil {
-		return "", err
+	var digest digest.Digest
+	if len(outputDir) == 0 {
+		svc, err := repo.Manifests(ctx, nil)
+		if err != nil {
+			return "", err
+		}
+		if digest, err = svc.Put(ctx, man, distribution.WithTag(tag)); err != nil {
+			return "", err
+		}
+	} else {
+		d, err := blobStore.Put(ctx, man.MediaType, b)
+		if err != nil {
+			return "", err
+		}
+		digest = d.Digest
+		// Register the app in the store, so its users find the app without a pull.
+		store, err := NewAppStore(outputDir, platforms.DefaultSpec())
+		if err != nil {
+			return "", err
+		}
+		if err := store.AddApps([]string{named.Name() + "@" + digest.String()}); err != nil {
+			return "", err
+		}
 	}
 	fmt.Println("  |-> manifest: ", digest.String())
 	fmt.Println("  |-> uri: ", named.Name()+"@"+digest.String())
@@ -467,7 +492,7 @@ func pinServiceConfigs(services map[string]interface{}, proj *types.Project) err
 
 func publishAppBundleIndexBlob(
 	ctx context.Context,
-	blobStore distribution.BlobStore,
+	blobStore internal.BlobStore,
 	appContentHashes map[string]string) (desc distribution.Descriptor, err error) {
 	var b []byte
 	if b, err = json.Marshal(appContentHashes); err == nil {
