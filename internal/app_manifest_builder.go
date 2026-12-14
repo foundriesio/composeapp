@@ -3,11 +3,16 @@
 package internal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/containerd/containerd/content"
+	"github.com/containerd/containerd/content/local"
+	"github.com/containerd/containerd/errdefs"
 	"github.com/docker/distribution"
 	"github.com/docker/distribution/manifest"
 	"github.com/docker/distribution/manifest/ocischema"
+	"github.com/opencontainers/go-digest"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -20,8 +25,16 @@ type (
 		Manifests  []distribution.Descriptor `json:"manifests,omitempty"`
 	}
 	ManifestBuilder struct {
-		bs distribution.BlobService
+		bs BlobStore
 		manifest AppManifest
+	}
+	// BlobStore is where publish puts an app's blobs: a registry repository or a local store.
+	BlobStore interface {
+		Stat(ctx context.Context, dgst digest.Digest) (distribution.Descriptor, error)
+		Put(ctx context.Context, mediaType string, p []byte) (distribution.Descriptor, error)
+	}
+	dirBlobStore struct {
+		store content.Store
 	}
 )
 
@@ -45,7 +58,7 @@ var (
 	}
 )
 
-func NewManifestBuilder(bs distribution.BlobService)  distribution.ManifestBuilder {
+func NewManifestBuilder(bs BlobStore)  distribution.ManifestBuilder {
 	return &ManifestBuilder{
 		bs: bs,
 		manifest: AppManifestTemplate,
@@ -95,4 +108,36 @@ func fromStruct(m AppManifest) (*ocischema.DeserializedManifest, error) {
 		return nil, err
 	}
 	return &dm, err
+}
+
+// NewDirBlobStore returns a BlobStore that keeps blobs in the local store at root.
+func NewDirBlobStore(root string) (BlobStore, error) {
+	store, err := local.NewStore(root)
+	if err != nil {
+		return nil, err
+	}
+	return dirBlobStore{store: store}, nil
+}
+
+func (s dirBlobStore) Stat(ctx context.Context, dgst digest.Digest) (distribution.Descriptor, error) {
+	info, err := s.store.Info(ctx, dgst)
+	if errdefs.IsNotFound(err) {
+		return distribution.Descriptor{}, distribution.ErrBlobUnknown
+	}
+	if err != nil {
+		return distribution.Descriptor{}, err
+	}
+	return distribution.Descriptor{Digest: dgst, Size: info.Size}, nil
+}
+
+// Put reports the media type a registry reports for an uploaded blob, whatever the caller passed,
+// so an app gets the same manifest and digest in a local store as in a registry.
+func (s dirBlobStore) Put(ctx context.Context, _ string, p []byte) (distribution.Descriptor, error) {
+	dgst := digest.FromBytes(p)
+	size := int64(len(p))
+	err := content.WriteBlob(ctx, s.store, dgst.String(), bytes.NewReader(p), v1.Descriptor{Digest: dgst, Size: size})
+	if err != nil {
+		return distribution.Descriptor{}, err
+	}
+	return distribution.Descriptor{MediaType: "application/octet-stream", Digest: dgst, Size: size}, nil
 }

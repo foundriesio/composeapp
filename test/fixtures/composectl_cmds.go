@@ -44,6 +44,7 @@ type (
 		PublishLayersMetaFile   bool
 		Registry                string
 		PublishAppBundleIndexes bool
+		OutputDir               string
 	}
 )
 
@@ -78,6 +79,14 @@ func WithRegistry(registry string) func(opts *PublishOpts) {
 		opts.Registry = registry
 	}
 }
+
+// WithOutputDir makes publish write the app blobs to dir and push nothing for the app.
+func WithOutputDir(dir string) func(opts *PublishOpts) {
+	return func(opts *PublishOpts) {
+		opts.OutputDir = dir
+	}
+}
+
 func WithLayersManifest(addLayerManifest bool) func(opts *PublishOpts) {
 	return func(opts *PublishOpts) {
 		opts.PublishLayersManifest = addLayerManifest
@@ -174,6 +183,9 @@ func (a *App) Publish(t *testing.T, publishOpts ...func(*PublishOpts)) {
 		}
 		if !opts.PublishLayersManifest {
 			args = append(args, "--layers-manifest=false")
+		}
+		if len(opts.OutputDir) > 0 {
+			args = append(args, "--output-dir", opts.OutputDir)
 		}
 		if opts.PublishLayersMetaFile {
 			layersMetaFile := GenerateLayersMetaFile(t, filepath.Dir(a.Dir))
