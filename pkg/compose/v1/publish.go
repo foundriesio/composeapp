@@ -432,7 +432,7 @@ func pinServiceImages(ctx context.Context,
 					fmt.Print(m.Platform.Variant)
 				}
 			}
-		case *schema2.DeserializedManifest:
+		case *schema2.DeserializedManifest, *ocischema.DeserializedManifest:
 			break
 		default:
 			return fmt.Errorf("Unexpected manifest: %v", mani)

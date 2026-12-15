@@ -119,12 +119,12 @@ func GetAppLayersFromMap(ctx context.Context, svcImages map[string]string, archL
 			}
 		}
 
-		populateFromManifest := func(manifest *schema2.DeserializedManifest) error {
+		populateFromManifest := func(configDigest digest.Digest) error {
 			imageBlobSvc, err := GetBlobService(ctx, regClient, imageRef)
 			if err != nil {
 				return err
 			}
-			b, err := imageBlobSvc.Get(ctx, manifest.Config.Digest)
+			b, err := imageBlobSvc.Get(ctx, configDigest)
 			if err != nil {
 				return err
 			}
@@ -152,12 +152,14 @@ func GetAppLayersFromMap(ctx context.Context, svcImages map[string]string, archL
 		case *manifestlist.DeserializedManifestList:
 			populateFromList(im)
 		case *schema2.DeserializedManifest:
-			err = populateFromManifest(im)
-			if err != nil {
-				return nil, err
-			}
+			err = populateFromManifest(im.Config.Digest)
+		case *ocischema.DeserializedManifest:
+			err = populateFromManifest(im.Config.Digest)
 		default:
 			return nil, fmt.Errorf("unexpected type of image manifest; image: %s, type: %T", imageRef.(reference.Canonical).String(), indexManifest)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 
