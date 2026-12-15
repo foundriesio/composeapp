@@ -82,7 +82,8 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	if err != nil {
 		return err
 	}
-	if err := pinServiceImages(ctx, images, svcs.(map[string]interface{}), proj, pinnedImages); err != nil {
+	remoteImages, err := pinServiceImages(ctx, images, svcs.(map[string]interface{}), proj, pinnedImages)
+	if err != nil {
 		return err
 	}
 
@@ -125,7 +126,12 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 		return err
 	}
 	if len(digestFile) > 0 {
-		return os.WriteFile(digestFile, []byte(dgst), 0o640)
+		if err := os.WriteFile(digestFile, []byte(dgst), 0o640); err != nil {
+			return err
+		}
+	}
+	if len(outputDir) > 0 && len(remoteImages) > 0 {
+		fmt.Printf("= Not in %s, run `composectl pull` to fetch: %s\n", outputDir, strings.Join(remoteImages, ", "))
 	}
 	return nil
 }
@@ -391,8 +397,8 @@ func pinServiceImages(ctx context.Context,
 	images *compose.ImageReader,
 	services map[string]interface{},
 	proj *types.Project,
-	pinnedImages map[string]digest.Digest) error {
-	return iterateServices(services, proj, func(s types.ServiceConfig) error {
+	pinnedImages map[string]digest.Digest) (remoteImages []string, err error) {
+	err = iterateServices(services, proj, func(s types.ServiceConfig) error {
 		name := s.Name
 		obj := services[name]
 		svc := obj.(map[string]interface{})
@@ -414,16 +420,22 @@ func pinServiceImages(ctx context.Context,
 
 		var digest digest.Digest
 		switch v := named.(type) {
-		case reference.Tagged:
-			repo, err := images.Repo(ctx, named)
-			if err != nil {
+		case reference.NamedTagged:
+			var ok bool
+			if digest, ok, err = images.Tag(ctx, v); err != nil {
 				return err
 			}
-			desc, err := repo.Tags(ctx).Get(ctx, v.Tag())
-			if err != nil {
-				return fmt.Errorf("Unable to find image reference(%s): %s", image, err)
+			if !ok {
+				repo, err := images.Repo(ctx, named)
+				if err != nil {
+					return err
+				}
+				desc, err := repo.Tags(ctx).Get(ctx, v.Tag())
+				if err != nil {
+					return fmt.Errorf("Unable to find image reference(%s): %s", image, err)
+				}
+				digest = desc.Digest
 			}
-			digest = desc.Digest
 		case reference.Digested:
 			digest = v.Digest()
 		default:
@@ -463,10 +475,13 @@ func pinServiceImages(ctx context.Context,
 		fmt.Println("\n  |-> ", pinned)
 		if local {
 			fmt.Println("  |-> read from the output directory")
+		} else {
+			remoteImages = append(remoteImages, pinned)
 		}
 		svc["image"] = pinned
 		return nil
 	})
+	return remoteImages, err
 }
 
 func pinServiceConfigs(services map[string]interface{}, proj *types.Project) error {

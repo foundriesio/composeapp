@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/containerd/containerd/content"
@@ -31,6 +32,8 @@ type (
 	// if one is given and has them, and from the image's registry otherwise.
 	ImageReader struct {
 		local content.Provider
+		// tags maps an image name with a tag to its digest, for the images named in the local store.
+		tags  map[string]digest.Digest
 		regc  internal.RegistryClient
 		repos map[string]distribution.Repository
 	}
@@ -56,8 +59,25 @@ func NewImageReader(storeRoot string) (*ImageReader, error) {
 			return nil, err
 		}
 		r.local = store
+		if r.tags, err = readLocalTags(storeRoot); err != nil {
+			return nil, err
+		}
 	}
 	return r, nil
+}
+
+// Tag returns the digest of a tagged image that the local store names, and false if it names no such image.
+func (r *ImageReader) Tag(ctx context.Context, image reference.NamedTagged) (digest.Digest, bool, error) {
+	dgst, ok := r.tags[image.String()]
+	if !ok {
+		return "", false, nil
+	}
+	if b, err := r.readLocal(ctx, dgst); err != nil {
+		return "", false, err
+	} else if b == nil {
+		return "", false, fmt.Errorf("the local store names image %s but lacks its manifest %s", image, dgst)
+	}
+	return dgst, true, nil
 }
 
 // Repo returns the registry repository of an image; the registry is first contacted here.
@@ -449,4 +469,33 @@ func GetAppLayersMeta(layersMetaFile string, appLayers map[string][]distribution
 		}
 	}
 	return json.Marshal(appLayersMeta)
+}
+
+// readLocalTags reads the image names that the OCI index at the root of a store gives its images, as buildx
+// writes them. It returns nothing if there is no index.
+func readLocalTags(storeRoot string) (map[string]digest.Digest, error) {
+	indexFile := filepath.Join(storeRoot, "index.json")
+	b, err := os.ReadFile(indexFile)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var index v1.Index
+	if err := json.Unmarshal(b, &index); err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", indexFile, err)
+	}
+	tags := map[string]digest.Digest{}
+	for _, m := range index.Manifests {
+		named, err := reference.ParseNormalizedNamed(m.Annotations["io.containerd.image.name"])
+		if err != nil {
+			continue
+		}
+		if dgst, ok := tags[named.String()]; ok && dgst != m.Digest {
+			return nil, fmt.Errorf("%s names image %s twice with different digests", indexFile, named)
+		}
+		tags[named.String()] = m.Digest
+	}
+	return tags, nil
 }

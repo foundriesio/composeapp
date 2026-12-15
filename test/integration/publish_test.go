@@ -53,21 +53,44 @@ services:
 
 // TestPublishLocalImage: an image whose blobs are in the output directory is not looked for in a registry.
 func TestPublishLocalImage(t *testing.T) {
+	dir, index := copyImageToDir(t)
+	manifests := index["manifests"].([]interface{})
+	publishLocalImage(t, dir, "@"+manifests[0].(map[string]interface{})["digest"].(string))
+}
+
+// TestPublishLocalImageByTag: a tag is resolved from the image names in the output directory's index.
+func TestPublishLocalImageByTag(t *testing.T) {
+	dir, index := copyImageToDir(t)
+	manifests := index["manifests"].([]interface{})
+	manifests[0].(map[string]interface{})["annotations"] = map[string]string{
+		"io.containerd.image.name": "no-such-registry.invalid/factory/runner-image:v0.1"}
+	b, err := json.Marshal(index)
+	f.Check(t, err)
+	f.Check(t, os.WriteFile(filepath.Join(dir, "index.json"), b, 0o644))
+	publishLocalImage(t, dir, ":v0.1")
+}
+
+// copyImageToDir copies the test image into a new OCI layout and returns the layout's directory and index.
+func copyImageToDir(t *testing.T) (string, map[string]interface{}) {
 	dir := t.TempDir()
 	out, err := exec.Command("skopeo", "copy", "--insecure-policy", "--all",
 		"docker://registry:5000/factory/runner-image:v0.1", "oci:"+dir+":v0.1").CombinedOutput()
 	f.Checkf(t, err, "failed to copy image: %s", out)
 	b, err := os.ReadFile(filepath.Join(dir, "index.json"))
 	f.Check(t, err)
-	var index struct{ Manifests []struct{ Digest string } }
+	var index map[string]interface{}
 	f.Check(t, json.Unmarshal(b, &index))
+	return dir, index
+}
 
-	// The image's registry does not exist, so publishing succeeds only if it is not contacted.
-	app := f.NewApp(t, "services:\n  srv:\n    image: no-such-registry.invalid/factory/runner-image@"+index.Manifests[0].Digest+"\n")
+// publishLocalImage publishes an app to dir whose image is the test image with the given tag or digest
+// suffix. The image's registry does not exist, so publishing succeeds only if it is not contacted.
+func publishLocalImage(t *testing.T, dir string, suffix string) {
+	app := f.NewApp(t, "services:\n  srv:\n    image: no-such-registry.invalid/factory/runner-image"+suffix+"\n")
 	digestFile := filepath.Join(t.TempDir(), "digest")
 	t.Chdir(app.Dir)
 	f.RunCmd(t, "publish", "--output-dir", dir, "-d", digestFile, "registry:5000/factory/"+app.Name+":v1", "amd64")
-	b, err = os.ReadFile(digestFile)
+	b, err := os.ReadFile(digestFile)
 	f.Check(t, err)
 
 	// The directory holds the whole app with no pull.
