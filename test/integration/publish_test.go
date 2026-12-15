@@ -3,6 +3,7 @@ package e2e_tests
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,4 +49,32 @@ services:
 	}
 
 	f.RunCmdExpectFail(t, app.Dir, "publish", "--output-dir", dir, "--layers-manifest", app.PublishedUri)
+}
+
+// TestPublishLocalImage: an image whose blobs are in the output directory is not looked for in a registry.
+func TestPublishLocalImage(t *testing.T) {
+	dir := t.TempDir()
+	out, err := exec.Command("skopeo", "copy", "--insecure-policy", "--all",
+		"docker://registry:5000/factory/runner-image:v0.1", "oci:"+dir+":v0.1").CombinedOutput()
+	f.Checkf(t, err, "failed to copy image: %s", out)
+	b, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	f.Check(t, err)
+	var index struct{ Manifests []struct{ Digest string } }
+	f.Check(t, json.Unmarshal(b, &index))
+
+	// The image's registry does not exist, so publishing succeeds only if it is not contacted.
+	app := f.NewApp(t, "services:\n  srv:\n    image: no-such-registry.invalid/factory/runner-image@"+index.Manifests[0].Digest+"\n")
+	digestFile := filepath.Join(t.TempDir(), "digest")
+	t.Chdir(app.Dir)
+	f.RunCmd(t, "publish", "--output-dir", dir, "-d", digestFile, "registry:5000/factory/"+app.Name+":v1", "amd64")
+	b, err = os.ReadFile(digestFile)
+	f.Check(t, err)
+
+	// The directory holds the whole app with no pull.
+	var res composectl.CheckAndInstallResult
+	uri := "registry:5000/factory/" + app.Name + "@" + string(b)
+	f.Check(t, json.Unmarshal(f.RunCmd(t, "--store", dir, "check", "--local", uri, "--format", "json"), &res))
+	if len(res.FetchCheck.MissingBlobs) > 0 {
+		t.Fatalf("app blobs are missing: %+v", res.FetchCheck.MissingBlobs)
+	}
 }

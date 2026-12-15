@@ -10,6 +10,9 @@ import (
 	"os"
 	"sort"
 
+	"github.com/containerd/containerd/content"
+	"github.com/containerd/containerd/content/local"
+	"github.com/containerd/containerd/errdefs"
 	"github.com/distribution/reference"
 	"github.com/docker/distribution"
 	"github.com/docker/distribution/manifest"
@@ -22,8 +25,16 @@ import (
 )
 
 type (
-	ArchManifestServices map[string]map[distribution.ManifestService]digest.Digest
-	LayerMeta            struct {
+	// ArchManifestServices maps an architecture to the image manifest digest of each app service.
+	ArchManifestServices map[string]map[string]digest.Digest
+	// ImageReader reads image manifests and blobs by digest: from the store at a local directory,
+	// if one is given and has them, and from the image's registry otherwise.
+	ImageReader struct {
+		local content.Provider
+		regc  internal.RegistryClient
+		repos map[string]distribution.Repository
+	}
+	LayerMeta struct {
 		Size        int64 `json:"size"`
 		Usage       int64 `json:"usage"`
 		ArchiveSize int64 `json:"archive_size,omitempty"`
@@ -34,6 +45,99 @@ type (
 	}
 	LayersMeta map[string]ArchLayersMeta
 )
+
+// NewImageReader returns a reader that looks in the store at storeRoot first; an empty storeRoot
+// means there is no local store.
+func NewImageReader(storeRoot string) (*ImageReader, error) {
+	r := &ImageReader{regc: internal.NewRegistryClient(), repos: map[string]distribution.Repository{}}
+	if len(storeRoot) > 0 {
+		store, err := local.NewStore(storeRoot)
+		if err != nil {
+			return nil, err
+		}
+		r.local = store
+	}
+	return r, nil
+}
+
+// Repo returns the registry repository of an image; the registry is first contacted here.
+func (r *ImageReader) Repo(ctx context.Context, image reference.Named) (distribution.Repository, error) {
+	if repo, ok := r.repos[image.Name()]; ok {
+		return repo, nil
+	}
+	repo, err := r.regc.GetRepository(ctx, image)
+	if err != nil {
+		return nil, err
+	}
+	r.repos[image.Name()] = repo
+	return repo, nil
+}
+
+// Manifest returns an image manifest and whether it was read from the local store.
+func (r *ImageReader) Manifest(ctx context.Context, image reference.Named, dgst digest.Digest) (distribution.Manifest, bool, error) {
+	b, err := r.readLocal(ctx, dgst)
+	if err != nil {
+		return nil, false, err
+	}
+	if b == nil {
+		repo, err := r.Repo(ctx, image)
+		if err != nil {
+			return nil, false, err
+		}
+		manSvc, err := repo.Manifests(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		m, err := manSvc.Get(ctx, dgst)
+		return m, false, err
+	}
+	var v struct {
+		MediaType string            `json:"mediaType"`
+		Manifests []json.RawMessage `json:"manifests"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return nil, false, fmt.Errorf("invalid image manifest %s in the local store: %w", dgst, err)
+	}
+	// The media type is optional in an OCI manifest.
+	if len(v.MediaType) == 0 {
+		v.MediaType = v1.MediaTypeImageManifest
+		if len(v.Manifests) > 0 {
+			v.MediaType = v1.MediaTypeImageIndex
+		}
+	}
+	m, _, err := distribution.UnmarshalManifest(v.MediaType, b)
+	return m, true, err
+}
+
+// Blob returns an image blob, e.g. its config.
+func (r *ImageReader) Blob(ctx context.Context, image reference.Named, dgst digest.Digest) ([]byte, error) {
+	if b, err := r.readLocal(ctx, dgst); b != nil || err != nil {
+		return b, err
+	}
+	repo, err := r.Repo(ctx, image)
+	if err != nil {
+		return nil, err
+	}
+	return repo.Blobs(ctx).Get(ctx, dgst)
+}
+
+// readLocal returns nil and no error if the blob is not in the local store.
+func (r *ImageReader) readLocal(ctx context.Context, dgst digest.Digest) ([]byte, error) {
+	if r.local == nil {
+		return nil, nil
+	}
+	b, err := content.ReadBlob(ctx, r.local, v1.Descriptor{Digest: dgst})
+	if errdefs.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if digest.FromBytes(b) != dgst {
+		return nil, fmt.Errorf("blob %s in the local store does not match its digest", dgst)
+	}
+	return b, nil
+}
 
 func GetManifestService(ctx context.Context, regClient internal.RegistryClient, repoRef reference.Named) (distribution.ManifestService, error) {
 	repo, err := regClient.GetRepository(ctx, repoRef)
@@ -51,16 +155,16 @@ func GetBlobService(ctx context.Context, regClient internal.RegistryClient, repo
 	return repo.Blobs(ctx), nil
 }
 
-func GetLayers(ctx context.Context, services map[string]interface{}, archList []string) (map[string][]distribution.Descriptor, error) {
+func GetLayers(ctx context.Context, images *ImageReader, services map[string]interface{}, archList []string) (map[string][]distribution.Descriptor, error) {
 	svcImages := make(map[string]string)
 	for svc, cfg := range services {
 		svcCfg := cfg.(map[string]interface{})
 		svcImages[svc] = svcCfg["image"].(string)
 	}
-	return GetAppLayersFromMap(ctx, svcImages, archList)
+	return GetAppLayersFromMap(ctx, images, svcImages, archList)
 }
 
-func GetAppLayersFromMap(ctx context.Context, svcImages map[string]string, archList []string) (map[string][]distribution.Descriptor, error) {
+func GetAppLayersFromMap(ctx context.Context, images *ImageReader, svcImages map[string]string, archList []string) (map[string][]distribution.Descriptor, error) {
 	isInArchList := func(arch string) bool {
 		if len(archList) == 0 {
 			return true
@@ -74,24 +178,20 @@ func GetAppLayersFromMap(ctx context.Context, svcImages map[string]string, archL
 		return false
 	}
 
-	regClient := internal.NewRegistryClient()
 	// Get manifests per architecture and per image, for one architecture there should be one manifest for each service image
 	// One image might have two or more manifests per the same architecture, it's odd, but is true, see nginx's manifest list
-	// Thus, we have to create a map of maps, arch -> image/manifest-service -> manifest-digest, to avoid inclusion
+	// Thus, we have to create a map of maps, arch -> service -> manifest-digest, to avoid inclusion
 	// more than manifest per image and per architecture
 	archToManifestList := make(ArchManifestServices)
-	for _, image := range svcImages {
+	svcRefs := make(map[string]reference.Named)
+	for svc, image := range svcImages {
 		imageRef, err := reference.ParseNamed(image)
 		if err != nil {
 			return nil, err
 		}
+		svcRefs[svc] = imageRef
 
-		imageManifestSvc, err := GetManifestService(ctx, regClient, imageRef)
-		if err != nil {
-			return nil, err
-		}
-
-		indexManifest, err := imageManifestSvc.Get(ctx, imageRef.(reference.Canonical).Digest())
+		indexManifest, _, err := images.Manifest(ctx, imageRef, imageRef.(reference.Canonical).Digest())
 		if err != nil {
 			return nil, err
 		}
@@ -107,24 +207,20 @@ func GetAppLayersFromMap(ctx context.Context, svcImages map[string]string, archL
 					continue
 				}
 				if _, ok := archToManifestList[manifest.Platform.Architecture]; !ok {
-					archToManifestList[manifest.Platform.Architecture] = make(map[distribution.ManifestService]digest.Digest)
+					archToManifestList[manifest.Platform.Architecture] = make(map[string]digest.Digest)
 				}
-				if d, ok := archToManifestList[manifest.Platform.Architecture][imageManifestSvc]; ok {
+				if d, ok := archToManifestList[manifest.Platform.Architecture][svc]; ok {
 					if d != manifest.Digest {
 						fmt.Printf("  |-> WARNING: image %s has more than one manifest for architecture %s,"+
 							" only one will be included in the layers report: %s\n", image, manifest.Platform.Architecture, d)
 					}
 				}
-				archToManifestList[manifest.Platform.Architecture][imageManifestSvc] = manifest.Digest
+				archToManifestList[manifest.Platform.Architecture][svc] = manifest.Digest
 			}
 		}
 
 		populateFromManifest := func(configDigest digest.Digest) error {
-			imageBlobSvc, err := GetBlobService(ctx, regClient, imageRef)
-			if err != nil {
-				return err
-			}
-			b, err := imageBlobSvc.Get(ctx, configDigest)
+			b, err := images.Blob(ctx, imageRef, configDigest)
 			if err != nil {
 				return err
 			}
@@ -135,16 +231,16 @@ func GetAppLayersFromMap(ctx context.Context, svcImages map[string]string, archL
 			}
 			arch := config["architecture"].(string)
 			if _, ok := archToManifestList[arch]; !ok {
-				archToManifestList[arch] = make(map[distribution.ManifestService]digest.Digest)
+				archToManifestList[arch] = make(map[string]digest.Digest)
 			}
 			imageDigest := imageRef.(reference.Canonical).Digest()
-			if d, ok := archToManifestList[arch][imageManifestSvc]; ok {
+			if d, ok := archToManifestList[arch][svc]; ok {
 				if d != imageDigest {
 					fmt.Printf("  |-> WARNING: found more than one manifest for image %s of architecture %s,"+
 						" only one will be included in the layers report: %s\n", image, arch, d)
 				}
 			}
-			archToManifestList[arch][imageManifestSvc] = imageDigest
+			archToManifestList[arch][svc] = imageDigest
 			return nil
 		}
 
@@ -184,8 +280,8 @@ func GetAppLayersFromMap(ctx context.Context, svcImages map[string]string, archL
 		// we use map instead of slice/array of Descriptor in order to avoid layer duplication since
 		// different images can consist of the same layers (layer intersection across images)
 		appLayers[arch] = make(map[string]distribution.Descriptor)
-		for manSvc, d := range manifests {
-			manifest, err := manSvc.Get(ctx, d)
+		for svc, d := range manifests {
+			manifest, _, err := images.Manifest(ctx, svcRefs[svc], d)
 			if err != nil {
 				return nil, err
 			}

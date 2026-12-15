@@ -78,7 +78,11 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	if !ok {
 		return errors.New("Unable to find 'services' section of composetypes file")
 	}
-	if err := pinServiceImages(ctx, svcs.(map[string]interface{}), proj, pinnedImages); err != nil {
+	images, err := compose.NewImageReader(outputDir)
+	if err != nil {
+		return err
+	}
+	if err := pinServiceImages(ctx, images, svcs.(map[string]interface{}), proj, pinnedImages); err != nil {
 		return err
 	}
 
@@ -88,7 +92,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	}
 
 	fmt.Println("= Getting app layers metadata...")
-	appLayers, err := compose.GetLayers(ctx, svcs.(map[string]interface{}), archList)
+	appLayers, err := compose.GetLayers(ctx, images, svcs.(map[string]interface{}), archList)
 	if err != nil {
 		return err
 	}
@@ -384,11 +388,10 @@ func getIgnores(appDir string) []string {
 }
 
 func pinServiceImages(ctx context.Context,
+	images *compose.ImageReader,
 	services map[string]interface{},
 	proj *types.Project,
 	pinnedImages map[string]digest.Digest) error {
-	regc := internal.NewRegistryClient()
-
 	return iterateServices(services, proj, func(s types.ServiceConfig) error {
 		name := s.Name
 		obj := services[name]
@@ -409,16 +412,14 @@ func pinServiceImages(ctx context.Context,
 			return err
 		}
 
-		repo, err := regc.GetRepository(ctx, named)
-		if err != nil {
-			return err
-		}
-
 		var digest digest.Digest
 		switch v := named.(type) {
 		case reference.Tagged:
-			tag := v.Tag()
-			desc, err := repo.Tags(ctx).Get(ctx, tag)
+			repo, err := images.Repo(ctx, named)
+			if err != nil {
+				return err
+			}
+			desc, err := repo.Tags(ctx).Get(ctx, v.Tag())
 			if err != nil {
 				return fmt.Errorf("Unable to find image reference(%s): %s", image, err)
 			}
@@ -432,11 +433,7 @@ func pinServiceImages(ctx context.Context,
 			}
 		}
 
-		mansvc, err := repo.Manifests(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("Unable to get image manifests(%s): %s", image, err)
-		}
-		man, err := mansvc.Get(ctx, digest)
+		man, local, err := images.Manifest(ctx, named, digest)
 		if err != nil {
 			return fmt.Errorf("Unable to find image manifest(%s): %s", image, err)
 		}
@@ -464,6 +461,9 @@ func pinServiceImages(ctx context.Context,
 		}
 
 		fmt.Println("\n  |-> ", pinned)
+		if local {
+			fmt.Println("  |-> read from the output directory")
+		}
 		svc["image"] = pinned
 		return nil
 	})
