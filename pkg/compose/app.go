@@ -66,8 +66,9 @@ func ParseAppRef(ref string) (*AppRef, error) {
 		return nil, err
 	}
 	hostNameLen := len(s.Hostname())
-	if hostNameLen == len(ref) {
-		return nil, fmt.Errorf("invalid app reference: digest must be specified (host/repo/name@sha256:<hash>)")
+	// The parser cleans the path, so e.g. "host/." has no name left.
+	if hostNameLen >= len(s.Locator) {
+		return nil, fmt.Errorf("invalid app reference %q: expected host/[repo/]name", ref)
 	}
 	appName := s.Locator[hostNameLen+1:]
 	i := strings.Index(appName, "/")
