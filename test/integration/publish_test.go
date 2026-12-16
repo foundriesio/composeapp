@@ -49,6 +49,8 @@ services:
 	}
 
 	f.RunCmdExpectFail(t, app.Dir, "publish", "--output-dir", dir, "--layers-manifest", app.PublishedUri)
+	// Publishing to a registry needs a full reference.
+	f.RunCmdExpectFail(t, app.Dir, "publish", app.Name)
 }
 
 // TestPublishLocalImage: an image whose blobs are in the output directory is not looked for in a registry.
@@ -89,13 +91,18 @@ func publishLocalImage(t *testing.T, dir string, suffix string) {
 	app := f.NewApp(t, "services:\n  srv:\n    image: no-such-registry.invalid/factory/runner-image"+suffix+"\n")
 	digestFile := filepath.Join(t.TempDir(), "digest")
 	t.Chdir(app.Dir)
-	f.RunCmd(t, "publish", "--output-dir", dir, "-d", digestFile, "registry:5000/factory/"+app.Name+":v1", "amd64")
+	// With an output directory the app's name is enough.
+	f.RunCmd(t, "publish", "--output-dir", dir, "-d", digestFile, app.Name, "amd64")
 	b, err := os.ReadFile(digestFile)
 	f.Check(t, err)
+	uri := "localhost/" + app.Name + "@" + string(b)
+	uriFile := filepath.Join(dir, "apps", app.Name, strings.TrimPrefix(string(b), "sha256:"), "uri")
+	if got, err := os.ReadFile(uriFile); err != nil || string(got) != uri {
+		t.Fatalf("store entry %s holds %q (error: %v), want %s", uriFile, got, err, uri)
+	}
 
 	// The directory holds the whole app with no pull.
 	var res composectl.CheckAndInstallResult
-	uri := "registry:5000/factory/" + app.Name + "@" + string(b)
 	f.Check(t, json.Unmarshal(f.RunCmd(t, "--store", dir, "check", "--local", uri, "--format", "json"), &res))
 	if len(res.FetchCheck.MissingBlobs) > 0 {
 		t.Fatalf("app blobs are missing: %+v", res.FetchCheck.MissingBlobs)
