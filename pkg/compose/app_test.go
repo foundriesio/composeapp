@@ -18,3 +18,11 @@ func TestParseAppRefTagAndDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAppRefWithoutName(t *testing.T) {
+	for _, ref := range []string{"reg.io", "reg.io/", "reg.io/.", "reg.io/..", "reg.io/.:v1", "reg.io@sha256:0123"} {
+		if r, err := ParseAppRef(ref); err == nil {
+			t.Errorf("%s: parsed as %+v, want an error", ref, r)
+		}
+	}
+}
