@@ -114,4 +114,4 @@ deb-ci: deb deb-lint
 
 release-prep: deb-image
 	@test -n "$(VERSION)" || (echo "Usage: make $@ VERSION=0.1.1" >&2; exit 2)
-	@docker run --rm -it -u "$$(id -u):$$(id -g)" -v "$$PWD":/src:rw -w /src $(DEB_IMAGE) /src/debian/release-prep-changelog-in-docker.sh $(VERSION)
+	@docker run --rm -u "$$(id -u):$$(id -g)" -v "$$PWD":/src:rw -w /src $(DEB_IMAGE) /src/debian/release-prep-changelog-in-docker.sh $(VERSION)

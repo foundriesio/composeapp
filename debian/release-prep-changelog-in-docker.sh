@@ -19,10 +19,13 @@ last_tag="$(git tag --list 'v*' --sort=-version:refname | head -n 1 || true)"
 
 export DEBEMAIL="${DEBEMAIL:-bot@foundries.io}"
 
+# Mark the entry as released (unstable) without opening an editor.
+release="--release --spawn-editor=never"
+
 if [ -z "$last_tag" ]; then
   echo "No previous v* tag found. Generating changelog from initial commit." >&2
-  gbp dch -N "$version" --ignore-branch
+  gbp dch -N "$version" --ignore-branch $release
 else
   echo "Generating changelog since tag: $last_tag" >&2
-  gbp dch -N "$version" --ignore-branch --since="$last_tag"
+  gbp dch -N "$version" --ignore-branch $release --since="$last_tag"
 fi

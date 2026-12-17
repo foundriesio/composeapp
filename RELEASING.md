@@ -25,10 +25,7 @@ git checkout -b changelog/1.1.0
 make release-prep VERSION=1.1.0 # version without "v" prefix
 ```
 
-### Update debian/changelog
-
-* It must not be UNRELEASED, set `unstable` by default.
-* If needed, edit debian/changelog manually.
+The new entry is marked as released to `unstable`. If needed, edit debian/changelog manually.
 
 ### Write the release notes
 
@@ -83,7 +80,9 @@ it takes the packages from the workflow run of the tag.
  ./debian/release-publish-archive.sh <full path to signing keys>/ /tmp/archive
 ```
 
-As a sanity check run `find /tmp/archive` then push to the archive with:
+The second script signs the archive and then checks it against the published one: it fails if a published
+package would be dropped or changed, and prints the packages added and the files the upload will send.
+Read that output, then push to the archive with:
 
 ```
  gsutil rsync -r /tmp/archive/ gs://fioup.foundries.io/
