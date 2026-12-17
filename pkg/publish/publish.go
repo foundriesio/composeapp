@@ -35,7 +35,7 @@ import (
 	"github.com/opencontainers/go-digest"
 )
 
-func loadProj(ctx context.Context, appName string, file string, content []byte) (*types.Project, error) {
+func loadProj(ctx context.Context, appName string, appDir string, file string, content []byte) (*types.Project, error) {
 	env := make(map[string]string)
 	for _, val := range os.Environ() {
 		parts := strings.Split(val, "=")
@@ -45,7 +45,7 @@ func loadProj(ctx context.Context, appName string, file string, content []byte) 
 	var files []types.ConfigFile
 	files = append(files, types.ConfigFile{Filename: file, Content: content})
 	return loader.LoadWithContext(ctx, types.ConfigDetails{
-		WorkingDir:  ".",
+		WorkingDir:  appDir,
 		ConfigFiles: files,
 		Environment: env,
 	}, func(options *loader.Options) {
@@ -55,7 +55,9 @@ func loadProj(ctx context.Context, appName string, file string, content []byte) 
 
 // DoPublish pushes the app to the registry of target or, if outputDir is set,
 // adds the app to the store at outputDir and pushes nothing.
-func DoPublish(ctx context.Context, appName string, file, target, digestFile string, dryRun bool, archList []string,
+// The app bundle is the content of appDir, with the pinned content of file as its docker-compose.yml.
+// A relative file is resolved against the current directory, not appDir.
+func DoPublish(ctx context.Context, appName string, appDir, file, target, digestFile string, dryRun bool, archList []string,
 	pinnedImages map[string]digest.Digest, layersMetaFile string, createAppLayersManifest bool, outputDir string) error {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -66,7 +68,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 		return err
 	}
 
-	proj, err := loadProj(ctx, appName, file, b)
+	proj, err := loadProj(ctx, appName, appDir, file, b)
 	if err != nil {
 		return err
 	}
@@ -119,7 +121,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	}
 
 	fmt.Println("= Publishing app...")
-	dgst, err := createAndPublishApp(ctx, config, target, dryRun, layerManifests, appLayersMetaBytes, outputDir)
+	dgst, err := createAndPublishApp(ctx, config, appDir, target, dryRun, layerManifests, appLayersMetaBytes, outputDir)
 	if err != nil {
 		return err
 	}
@@ -151,6 +153,7 @@ func iterateServices(services map[string]interface{}, proj *types.Project, fn ty
 
 func createAndPublishApp(ctx context.Context,
 	config map[string]interface{},
+	appDir string,
 	target string, dryRun bool,
 	layerManifests []distribution.Descriptor,
 	appLayersMetaData []byte,
@@ -164,7 +167,7 @@ func createAndPublishApp(ctx context.Context,
 	fmt.Printf("  |-> pinned content hash: %x\n", pinnedHash)
 
 	var appContentHashes map[string]string
-	buff, appContentHashes, err := createTgz(pinned, "./")
+	buff, appContentHashes, err := createTgz(pinned, appDir)
 	if err != nil {
 		return "", err
 	}
