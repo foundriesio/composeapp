@@ -30,9 +30,10 @@ func init() {
 	opts := versionOptions{}
 
 	cmd := &cobra.Command{
-		Use:   "version",
-		Short: "Print the version information",
-		Args:  cobra.NoArgs,
+		Use:         "version",
+		Short:       "Print the version information",
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{noRootsAnnotation: ""},
 	}
 
 	cmd.Flags().StringVar(&opts.Format, "format", "text", "Format the output. Values: [text | json]")

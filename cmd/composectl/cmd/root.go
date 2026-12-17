@@ -36,9 +36,18 @@ var (
 	rootCmd = &cobra.Command{
 		Use:   "composectl",
 		Short: "Manage Compose Apps",
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			if _, ok := cmd.Annotations[noRootsAnnotation]; !ok {
+				initConfig()
+			}
+		},
 	}
 	config *compose.Config
 )
+
+// noRootsAnnotation marks a command that uses neither the store nor the
+// compose root, so that it does not create them.
+const noRootsAnnotation = "no-roots"
 
 func GetRootCmd() *cobra.Command {
 	return rootCmd
@@ -52,29 +61,31 @@ func Execute() {
 }
 
 func init() {
-	cobra.OnInitialize(initConfig)
 	// The `storeRoot`, `composeRoot`, `defConnectTimeout` can be set at compile time
-	configOpts := []v1.ConfigOpt{
-		v1.WithStoreRoot(storeRoot),
-		v1.WithComposeRoot(composeRoot),
-		v1.WithSkopeoSupport(true),
-	}
-	if len(defConnectTimeout) > 0 {
-		defConnectTimeoutValue, err := strconv.Atoi(defConnectTimeout)
+	if len(storeRoot) == 0 || len(composeRoot) == 0 {
+		defStoreRoot, defComposeRoot, err := v1.DefaultRoots()
 		DieNotNil(err)
-		configOpts = append(configOpts, v1.WithConnectTimeout(time.Duration(defConnectTimeoutValue)*time.Second))
+		if len(storeRoot) == 0 {
+			storeRoot = defStoreRoot
+		}
+		if len(composeRoot) == 0 {
+			composeRoot = defComposeRoot
+		}
 	}
-	var err error
-	config, err = v1.NewDefaultConfig(configOpts...)
-	DieNotNil(err)
+	connectTimeout = int(v1.DefaultConnectTimeout.Seconds())
+	if len(defConnectTimeout) > 0 {
+		var err error
+		connectTimeout, err = strconv.Atoi(defConnectTimeout)
+		DieNotNil(err)
+	}
 
-	rootCmd.PersistentFlags().StringVarP(&storeRoot, "store", "s", config.StoreRoot, "store root path")
-	rootCmd.PersistentFlags().StringVarP(&composeRoot, "compose", "i", config.ComposeRoot, "compose projects root path")
+	rootCmd.PersistentFlags().StringVarP(&storeRoot, "store", "s", storeRoot, "store root path")
+	rootCmd.PersistentFlags().StringVarP(&composeRoot, "compose", "i", composeRoot, "compose projects root path")
 	rootCmd.PersistentFlags().StringVarP(&arch, "arch", "a", "", "architecture of app/images to pull")
 	rootCmd.PersistentFlags().StringVarP(&dockerHost, "host", "H", "", "path to the socket on which the Docker daemon listens")
-	rootCmd.PersistentFlags().IntVarP(&connectTimeout, "connect-timeout", "", int(config.ConnectTimeout.Seconds()),
+	rootCmd.PersistentFlags().IntVarP(&connectTimeout, "connect-timeout", "", connectTimeout,
 		"timeout in seconds for establishing a connection to a container registry and an authentication service")
-	rootCmd.PersistentFlags().IntVarP(&readTimeout, "read-timeout", "", int(config.ReadTimeout.Seconds()),
+	rootCmd.PersistentFlags().IntVarP(&readTimeout, "read-timeout", "", int(v1.DefaultReadTimeout.Seconds()),
 		"timeout in seconds for reading data from a socket buffer when communicating with a container registry or an authentication service")
 	rootCmd.PersistentFlags().BoolVarP(&showConfigFile, "show-config", "C", false, "print paths of the applied config files")
 	rootCmd.AddCommand(updatectl.UpdateCmd)
@@ -85,10 +96,13 @@ func initConfig() {
 	cfg, err := getDockerConfig()
 	DieNotNil(err)
 
-	// override the default config
-	config.StoreRoot = storeRoot
-	config.ComposeRoot = composeRoot
-	config.ConnectTimeout = time.Duration(connectTimeout) * time.Second
+	// The roots are created here, once the flags have set them.
+	config, err = v1.NewDefaultConfig(
+		v1.WithStoreRoot(storeRoot),
+		v1.WithComposeRoot(composeRoot),
+		v1.WithSkopeoSupport(true),
+		v1.WithConnectTimeout(time.Duration(connectTimeout)*time.Second))
+	DieNotNil(err)
 	config.ReadTimeout = time.Duration(readTimeout) * time.Second
 	config.DockerCfg = cfg
 	config.DockerHost = dockerHost
