@@ -82,8 +82,12 @@ it takes the packages from the workflow run of the tag.
 
 The second script signs the archive and then checks it against the published one: it fails if a published
 package would be dropped or changed, and prints the packages added and the files the upload will send.
-Read that output, then push to the archive with:
+Read that output, then push to the archive: the packages first, then the indexes.
 
 ```
- gsutil rsync -r /tmp/archive/ gs://fioup.foundries.io/
+ gsutil -m rsync -r -x 'pkg/deb/dists/.*' /tmp/archive/ gs://fioup.foundries.io/
+ gsutil -m -h 'Cache-Control:no-cache, max-age=0' rsync -r /tmp/archive/pkg/deb/dists/ gs://fioup.foundries.io/pkg/deb/dists/
 ```
+
+The indexes must not be cached. Served from a cache they change one by one over an hour,
+and `apt-get update` fails meanwhile because `InRelease` and `Packages` do not match.
