@@ -100,6 +100,6 @@ func publishApp(cmd *cobra.Command, appRef *compose.AppRef, archList []string, o
 		}
 	}
 
-	DieNotNil(publish.DoPublish(cmd.Context(), appRef.Name, opts.ComposeFile, appRef.String(), opts.DigestFile,
+	DieNotNil(publish.DoPublish(cmd.Context(), appRef.Name, ".", opts.ComposeFile, appRef.String(), opts.DigestFile,
 		opts.DryRun, archList, pinnedImages, opts.LayersMetaFile, opts.CreateAppLayersManifest, opts.OutputDir))
 }
