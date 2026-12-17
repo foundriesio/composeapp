@@ -1,7 +1,7 @@
 #!/bin/sh -e
 ## Used to download and prepare a composectl release for publishing. It:
 ##  * rsyncs current package archive contents locally
-##  * copyies latest .debs from github into local archive
+##  * copies the .debs built by the release workflow into local archive
 ## Things will be formatted for the release-publish-archive.sh script to process
 
 if [ $# -ne 2 ] ; then
@@ -16,8 +16,16 @@ version=${version#v} # make sure its 0.1.0 not v0.1.0
 
 gsutil -m rsync -r gs://fioup.foundries.io/ ${releasedir}/
 
-url="https://github.com/foundriesio/composeapp/releases/download/v${version}/composectl_${version}_amd64.deb"
-wget -O ${releasedir}/pkg/deb/pool/composectl_${version}_amd64.deb $url
-
-url="https://github.com/foundriesio/composeapp/releases/download/v${version}/composectl_${version}_arm64.deb"
-wget -O ${releasedir}/pkg/deb/pool/composectl_${version}_arm64.deb $url
+# A release has no attached files: the .debs are artifacts of its workflow run.
+repo=foundriesio/composeapp
+run=$(gh run list -R $repo --workflow release.yml --branch "v${version}" \
+	--status success --limit 1 --json databaseId --jq '.[0].databaseId')
+if [ -z "$run" ] ; then
+	echo "No successful release run found for v${version}"
+	exit 1
+fi
+for arch in amd64 arm64 ; do
+	deb=composectl_${version}_${arch}.deb
+	rm -f ${releasedir}/pkg/deb/pool/${deb}
+	gh run download $run -R $repo -n ${deb} -D ${releasedir}/pkg/deb/pool/
+done

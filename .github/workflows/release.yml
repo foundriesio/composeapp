@@ -13,7 +13,26 @@ permissions:
   packages: read
 
 jobs:
+  check:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check that the tag can be released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ./.github/check-release.sh "${{ env.version }}"
+
   build:
+    needs: check
     strategy:
       fail-fast: true
       matrix:
@@ -90,42 +109,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Hack around https://github.com/actions/checkout/issues/290
-        run: |
-          git fetch --tags --force
-
-      - name: Generate release notes from commit history
-        run: |
-          set -eux
-
-          # The tag that triggered this workflow (e.g. v96.1.0)
-          this_tag="${{ env.version }}"
-
-          # Previous tag (version sorted)
-          prev_tag="$(git tag --list 'v*' --sort=-version:refname | grep -v "^${this_tag}$" | head -n 1 || true)"
-
-          if [ -z "$prev_tag" ]; then
-            echo "## Commits (first release)" > release-notes.txt
-            echo "" >> release-notes.txt
-            git log --oneline >> release-notes.txt
-          else
-            echo "## Commits since ${prev_tag}" > release-notes.txt
-            echo "" >> release-notes.txt
-            git log --oneline "${prev_tag}..${this_tag}" >> release-notes.txt
-          fi
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v6
-        with:
-          path: dist
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.version }}
-          body_path: release-notes.txt
-          files: |
-            dist/**/composectl_*
+          body_path: release-notes/${{ env.version }}.md
