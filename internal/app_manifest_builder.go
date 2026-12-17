@@ -1,5 +1,3 @@
-//go:build publish
-
 package internal
 
 import (
@@ -22,10 +20,10 @@ type (
 		// ArtifactType is the IANA media type of the artifact this schema refers to.
 		ArtifactType string `json:"artifactType,omitempty"`
 		// This field breaks the OCI image specification. It should be removed once all devices switch to version >= v93
-		Manifests  []distribution.Descriptor `json:"manifests,omitempty"`
+		Manifests []distribution.Descriptor `json:"manifests,omitempty"`
 	}
 	ManifestBuilder struct {
-		bs BlobStore
+		bs       BlobStore
 		manifest AppManifest
 	}
 	// BlobStore is where publish puts an app's blobs: a registry repository or a local store.
@@ -40,7 +38,7 @@ type (
 
 var (
 	AppManifestTemplate = AppManifest{
-		Manifest:     ocischema.Manifest{
+		Manifest: ocischema.Manifest{
 			Versioned: manifest.Versioned{
 				SchemaVersion: 2,
 				MediaType:     v1.MediaTypeImageManifest,
@@ -49,8 +47,8 @@ var (
 			// https://github.com/opencontainers/image-spec/blob/main/manifest.md#guidance-for-an-empty-descriptor
 			Config: distribution.Descriptor{
 				MediaType: v1.DescriptorEmptyJSON.MediaType,
-				Digest: v1.DescriptorEmptyJSON.Digest,
-				Size: v1.DescriptorEmptyJSON.Size,
+				Digest:    v1.DescriptorEmptyJSON.Digest,
+				Size:      v1.DescriptorEmptyJSON.Size,
 			},
 			Annotations: map[string]string{"compose-app": "v1"},
 		},
@@ -58,9 +56,9 @@ var (
 	}
 )
 
-func NewManifestBuilder(bs BlobStore)  distribution.ManifestBuilder {
+func NewManifestBuilder(bs BlobStore) distribution.ManifestBuilder {
 	return &ManifestBuilder{
-		bs: bs,
+		bs:       bs,
 		manifest: AppManifestTemplate,
 	}
 }
@@ -95,12 +93,15 @@ func (mb *ManifestBuilder) References() []distribution.Descriptor {
 	return mb.manifest.Layers
 }
 
-func (mb *ManifestBuilder) SetLayerMetaManifests(manifests []distribution.Descriptor)  {
+func (mb *ManifestBuilder) SetLayerMetaManifests(manifests []distribution.Descriptor) {
 	mb.manifest.Manifests = manifests
 }
 
 func fromStruct(m AppManifest) (*ocischema.DeserializedManifest, error) {
 	canonical, err := json.MarshalIndent(&m, "", "   ")
+	if err != nil {
+		return nil, err
+	}
 
 	dm := ocischema.DeserializedManifest{}
 	err = dm.UnmarshalJSON(canonical)

@@ -1,6 +1,4 @@
-//go:build publish
-
-package v1
+package publish
 
 import (
 	"archive/tar"
@@ -18,7 +16,7 @@ import (
 	"github.com/docker/distribution/manifest/manifestlist"
 	"github.com/docker/distribution/manifest/ocischema"
 	"github.com/docker/distribution/manifest/schema2"
-	"github.com/foundriesio/composeapp/pkg/compose"
+	v1 "github.com/foundriesio/composeapp/pkg/compose/v1"
 	"github.com/moby/go-archive"
 	"github.com/moby/go-archive/compression"
 	"gopkg.in/yaml.v3"
@@ -76,9 +74,9 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	fmt.Println("= Pinning service images...")
 	svcs, ok := config["services"]
 	if !ok {
-		return errors.New("Unable to find 'services' section of composetypes file")
+		return errors.New("unable to find 'services' section of composetypes file")
 	}
-	images, err := compose.NewImageReader(outputDir)
+	images, err := NewImageReader(outputDir)
 	if err != nil {
 		return err
 	}
@@ -93,7 +91,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	}
 
 	fmt.Println("= Getting app layers metadata...")
-	appLayers, err := compose.GetLayers(ctx, images, svcs.(map[string]interface{}), archList)
+	appLayers, err := GetLayers(ctx, images, svcs.(map[string]interface{}), archList)
 	if err != nil {
 		return err
 	}
@@ -105,7 +103,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	var layerManifests []distribution.Descriptor
 	if createAppLayersManifest {
 		fmt.Println("= Posting app layers manifests...")
-		layerManifests, err = compose.PostAppLayersManifests(ctx, target, appLayers, dryRun)
+		layerManifests, err = PostAppLayersManifests(ctx, target, appLayers, dryRun)
 		if err != nil {
 			return err
 		}
@@ -114,9 +112,9 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	var appLayersMetaBytes []byte
 	if len(layersMetaFile) > 0 {
 		fmt.Println("= Getting app layers metadata...")
-		appLayersMetaBytes, err = compose.GetAppLayersMeta(layersMetaFile, appLayers)
+		appLayersMetaBytes, err = GetAppLayersMeta(layersMetaFile, appLayers)
 		if err != nil {
-			return fmt.Errorf("= Failed to get app layers metadata: %s\n", err.Error())
+			return fmt.Errorf("failed to get app layers metadata: %s", err.Error())
 		}
 	}
 
@@ -145,7 +143,7 @@ func iterateServices(services map[string]interface{}, proj *types.Project, fn ty
 				fmt.Println("Hacking around https://github.com/compose-spec/compose-go/issues/91")
 				return nil
 			}
-			return fmt.Errorf("Service(%s) has invalid format", s.Name)
+			return fmt.Errorf("service(%s) has invalid format", s.Name)
 		}
 		return fn(s)
 	})
@@ -209,20 +207,20 @@ func createAndPublishApp(ctx context.Context,
 	} else if blobStore, err = internal.NewDirBlobStore(outputDir); err != nil {
 		return "", err
 	}
-	desc, err := blobStore.Put(ctx, AppLayerMediaType, buff)
+	desc, err := blobStore.Put(ctx, v1.AppLayerMediaType, buff)
 	if err != nil {
 		return "", err
 	}
 	// enforce App's layer media type to make sure it is the same regardless container registry service
 	// (some container registries changes the media type specified by a client)
-	desc.MediaType = AppLayerMediaType
+	desc.MediaType = v1.AppLayerMediaType
 	fmt.Println("  |-> app blob: ", desc.Digest.String())
 
-	if os.Getenv("APP_BUNDLE_INDEX_OFF") != "1" && appContentHashes != nil && len(appContentHashes) > 0 {
+	if os.Getenv("APP_BUNDLE_INDEX_OFF") != "1" && len(appContentHashes) > 0 {
 		if d, err := publishAppBundleIndexBlob(ctx, blobStore, appContentHashes); err == nil {
 			desc.Annotations = map[string]string{
-				AnnotationKeyAppBundleIndexDigest: d.Digest.String(),
-				AnnotationKeyAppBundleIndexSize:   strconv.Itoa(int(d.Size)),
+				v1.AnnotationKeyAppBundleIndexDigest: d.Digest.String(),
+				v1.AnnotationKeyAppBundleIndexSize:   strconv.Itoa(int(d.Size)),
 			}
 			fmt.Println("  |-> app index: ", d.Digest.String())
 		} else {
@@ -266,8 +264,8 @@ func createAndPublishApp(ctx context.Context,
 	}
 
 	fmt.Printf("  |-> manifest size: %d\n", len(b))
-	if len(b) >= AppManifestMaxSize {
-		return "", fmt.Errorf("app manifest size (%d) exceeds the maximum size limit (%d)", len(b), AppManifestMaxSize)
+	if len(b) >= v1.AppManifestMaxSize {
+		return "", fmt.Errorf("app manifest size (%d) exceeds the maximum size limit (%d)", len(b), v1.AppManifestMaxSize)
 	}
 	var digest digest.Digest
 	if len(outputDir) == 0 {
@@ -285,7 +283,7 @@ func createAndPublishApp(ctx context.Context,
 		}
 		digest = d.Digest
 		// Register the app in the store, so its users find the app without a pull.
-		store, err := NewAppStore(outputDir, platforms.DefaultSpec())
+		store, err := v1.NewAppStore(outputDir, platforms.DefaultSpec())
 		if err != nil {
 			return "", err
 		}
@@ -300,9 +298,9 @@ func createAndPublishApp(ctx context.Context,
 }
 
 func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string, error) {
-	if len(composeContent) > AppComposeMaxSize {
+	if len(composeContent) > v1.AppComposeMaxSize {
 		return nil, nil, fmt.Errorf("size of app compose file exceeds the maximum allowed;"+
-			" max allowed: %d, size: %d", AppComposeMaxSize, len(composeContent))
+			" max allowed: %d, size: %d", v1.AppComposeMaxSize, len(composeContent))
 	}
 	reader, err := archive.TarWithOptions(appDir, &archive.TarOptions{
 		Compression:     compression.None,
@@ -334,36 +332,36 @@ func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string,
 		hdr.AccessTime = time.Time{}
 		hdr.ModTime = time.Time{}
 		bundleSize += hdr.Size
-		if bundleSize > AppBundleMaxSize {
-			return nil, nil, fmt.Errorf("app bundle size exceeds the maximum allowed: %d", AppBundleMaxSize)
+		if bundleSize > v1.AppBundleMaxSize {
+			return nil, nil, fmt.Errorf("app bundle size exceeds the maximum allowed: %d", v1.AppBundleMaxSize)
 		}
 		if hdr.Name == "docker-compose.yml" {
 			composeFound = true
 			hdr.Size = int64(len(composeContent))
 			if err := tw.WriteHeader(hdr); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add docker-compose.yml header archive: %s", err)
+				return nil, nil, fmt.Errorf("unable to add docker-compose.yml header archive: %s", err)
 			}
 			if _, err := tw.Write(composeContent); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add docker-compose.yml to archive: %s", err)
+				return nil, nil, fmt.Errorf("unable to add docker-compose.yml to archive: %s", err)
 			}
 			h := sha256.Sum256(composeContent)
 			appContentHashes[hdr.Name] = "sha256:" + hex.EncodeToString(h[:])
 		} else {
 			if err := tw.WriteHeader(hdr); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add %s header archive: %s", hdr.Name, err)
+				return nil, nil, fmt.Errorf("unable to add %s header archive: %s", hdr.Name, err)
 			}
 			var r io.Reader = tr
 			var h hash.Hash
 			if !hdr.FileInfo().IsDir() {
-				if hdr.Size > AppBundleFileMaxSize {
+				if hdr.Size > v1.AppBundleFileMaxSize {
 					return nil, nil, fmt.Errorf("size of app bundle file exceeds the maximum allowed;"+
-						" file: %s, max allowed: %d, size: %d", hdr.Name, AppBundleFileMaxSize, len(composeContent))
+						" file: %s, max allowed: %d, size: %d", hdr.Name, v1.AppBundleFileMaxSize, len(composeContent))
 				}
 				h = sha256.New()
 				r = io.TeeReader(tr, h)
 			}
 			if _, err := io.Copy(tw, r); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add %s archive: %s", hdr.Name, err)
+				return nil, nil, fmt.Errorf("unable to add %s archive: %s", hdr.Name, err)
 			}
 			if h != nil {
 				appContentHashes[hdr.Name] = "sha256:" + hex.EncodeToString(h.Sum(nil))
@@ -372,7 +370,7 @@ func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string,
 	}
 
 	if !composeFound {
-		return nil, nil, errors.New("A .composeappignores rule is discarding docker-compose.yml")
+		return nil, nil, errors.New("a .composeappignores rule is discarding docker-compose.yml")
 	}
 
 	tw.Close()
@@ -394,7 +392,7 @@ func getIgnores(appDir string) []string {
 }
 
 func pinServiceImages(ctx context.Context,
-	images *compose.ImageReader,
+	images *ImageReader,
 	services map[string]interface{},
 	proj *types.Project,
 	pinnedImages map[string]digest.Digest) (remoteImages []string, err error) {
@@ -405,7 +403,7 @@ func pinServiceImages(ctx context.Context,
 
 		image := s.Image
 		if len(image) == 0 {
-			return fmt.Errorf("Service(%s) missing 'image' attribute", name)
+			return fmt.Errorf("service(%s) missing 'image' attribute", name)
 		}
 		if s.Build != nil {
 			fmt.Printf("Removing service(%s) 'build' stanza\n", name)
@@ -432,7 +430,7 @@ func pinServiceImages(ctx context.Context,
 				}
 				desc, err := repo.Tags(ctx).Get(ctx, v.Tag())
 				if err != nil {
-					return fmt.Errorf("Unable to find image reference(%s): %s", image, err)
+					return fmt.Errorf("unable to find image reference(%s): %s", image, err)
 				}
 				digest = desc.Digest
 			}
@@ -441,13 +439,13 @@ func pinServiceImages(ctx context.Context,
 		default:
 			var ok bool
 			if digest, ok = pinnedImages[named.Name()]; !ok {
-				return fmt.Errorf("Invalid reference type for %s: %T. Images must be pinned to a `:<tag>` or `@sha256:<hash>`", named, named)
+				return fmt.Errorf("invalid reference type for %s: %T. Images must be pinned to a `:<tag>` or `@sha256:<hash>`", named, named)
 			}
 		}
 
 		man, local, err := images.Manifest(ctx, named, digest)
 		if err != nil {
-			return fmt.Errorf("Unable to find image manifest(%s): %s", image, err)
+			return fmt.Errorf("unable to find image manifest(%s): %s", image, err)
 		}
 
 		// TODO - we should find the intersection of platforms so
@@ -469,7 +467,7 @@ func pinServiceImages(ctx context.Context,
 		case *schema2.DeserializedManifest, *ocischema.DeserializedManifest:
 			break
 		default:
-			return fmt.Errorf("Unexpected manifest: %v", mani)
+			return fmt.Errorf("unexpected manifest: %v", mani)
 		}
 
 		fmt.Println("\n  |-> ", pinned)

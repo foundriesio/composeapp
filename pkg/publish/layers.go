@@ -1,6 +1,4 @@
-//go:build publish
-
-package compose
+package publish
 
 import (
 	"context"
@@ -9,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/containerd/containerd/content"
@@ -184,18 +183,22 @@ func GetLayers(ctx context.Context, images *ImageReader, services map[string]int
 	return GetAppLayersFromMap(ctx, images, svcImages, archList)
 }
 
+// imageArch returns the architecture stated in the image config.
+func imageArch(ctx context.Context, images *ImageReader, imageRef reference.Named, configDigest digest.Digest) (string, error) {
+	b, err := images.Blob(ctx, imageRef, configDigest)
+	if err != nil {
+		return "", err
+	}
+	config := make(map[string]interface{})
+	if err := json.Unmarshal(b, &config); err != nil {
+		return "", err
+	}
+	return config["architecture"].(string), nil
+}
+
 func GetAppLayersFromMap(ctx context.Context, images *ImageReader, svcImages map[string]string, archList []string) (map[string][]distribution.Descriptor, error) {
 	isInArchList := func(arch string) bool {
-		if len(archList) == 0 {
-			return true
-		}
-
-		for _, a := range archList {
-			if arch == a {
-				return true
-			}
-		}
-		return false
+		return len(archList) == 0 || slices.Contains(archList, arch)
 	}
 
 	// Get manifests per architecture and per image, for one architecture there should be one manifest for each service image
@@ -240,16 +243,10 @@ func GetAppLayersFromMap(ctx context.Context, images *ImageReader, svcImages map
 		}
 
 		populateFromManifest := func(configDigest digest.Digest) error {
-			b, err := images.Blob(ctx, imageRef, configDigest)
+			arch, err := imageArch(ctx, images, imageRef, configDigest)
 			if err != nil {
 				return err
 			}
-			config := make(map[string]interface{})
-			err = json.Unmarshal(b, &config)
-			if err != nil {
-				return err
-			}
-			arch := config["architecture"].(string)
 			if _, ok := archToManifestList[arch]; !ok {
 				archToManifestList[arch] = make(map[string]digest.Digest)
 			}
