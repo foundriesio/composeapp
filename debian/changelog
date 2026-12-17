@@ -1,3 +1,36 @@
+composectl (97.1.0) unstable; urgency=medium
+
+  [ Mykhaylo Sul ]
+  * fix(docker): negotiate the API version with the daemon
+  * fix(publish): print platform names verbatim
+  * build: let tidy-mod follow go.mod
+  * fix(image): load a skopeo layout that declares its media type
+  * ci: build and test with Go 1.26
+  * debian: build the package with Go 1.26
+  * build: require go 1.26
+  * refactor: import distribution/reference directly
+  * build: bump docker/distribution to verify manifest digests
+  * refactor(update): use the standard context package
+  * build(deps): bump grpc, x/net, otel, compress, selinux, sys/user
+  * refactor: use moby/go-archive directly
+  * build(deps): bump docker to v28.5.2 and cli to v29.2.0
+  * refactor: import containerd/platforms directly
+  * refactor: parse image references with distribution/reference
+  * refactor: split an app reference without SplitObject
+  * build(deps): bump containerd to v1.7.36
+  * feat(registry): reach a registry on localhost over plain HTTP
+  * fix(publish): accept an image that is a plain OCI manifest
+  * feat(publish): publish an app to a local directory
+  * feat(publish): read images from the output directory
+  * feat(publish): resolve an image tag from the output directory
+  * fix(app): reject an app reference without a name
+  * feat(publish): accept an app name with --output-dir
+
+  [ Eric Bode ]
+  * fix(registry): always trim the host from the repo name
+
+ -- Mykhaylo Sul <bot@foundries.io>  Thu, 17 Dec 2026 09:44:39 +0000
+
 composectl (97.0.2) unstable; urgency=medium
 
   [ Eric Bode ]
