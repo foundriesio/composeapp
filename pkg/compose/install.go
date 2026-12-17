@@ -94,7 +94,12 @@ func Install(ctx context.Context,
 	}
 	// TODO: Implement progress reporting for app compose installation checking
 	reportInstallState(ctx, &opts, app, AppInstallStateComposeChecking)
-	return checkComposeInstallation(ctx, app, cs, cfg)
+	if err := checkComposeInstallation(ctx, app, cs, cfg); err != nil {
+		return err
+	}
+	// Only now: a failed install must not lose the files of the version that was there.
+	removeStaleFiles(ctx, cfg, cs, app)
+	return nil
 }
 
 func reportInstallState(ctx context.Context, opts *InstallOptions, app App, state AppInstallState) {
