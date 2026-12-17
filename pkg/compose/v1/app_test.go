@@ -9,6 +9,7 @@ import (
 	"io"
 	"testing"
 
+	"github.com/foundriesio/composeapp/internal/bundle"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	"github.com/opencontainers/go-digest"
 )
@@ -25,7 +26,7 @@ func TestWalkVerifiedTarChecksWholeBlob(t *testing.T) {
 		}
 		defer src.Close()
 		var content []byte
-		err = walkVerifiedTar(src, func(hdr *tar.Header, tr io.Reader) error {
+		err = bundle.Walk(src, func(hdr *tar.Header, tr io.Reader) error {
 			content, err = io.ReadAll(tr)
 			return err
 		})

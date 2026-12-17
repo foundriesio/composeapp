@@ -16,8 +16,8 @@ import (
 	"github.com/containerd/containerd/errdefs"
 	"github.com/containerd/containerd/images"
 	"github.com/containerd/platforms"
+	"github.com/foundriesio/composeapp/internal/bundle"
 	"github.com/foundriesio/composeapp/pkg/compose"
-	"github.com/moby/go-archive/compression"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/sirupsen/logrus"
@@ -388,7 +388,7 @@ func (a *appCtx) indexAppBundle(ctx context.Context, provider compose.BlobProvid
 	defer srcReader.Close()
 
 	var bundleFiles []fileInfo
-	err = walkVerifiedTar(srcReader, func(hdr *tar.Header, tr io.Reader) error {
+	err = bundle.Walk(srcReader, func(hdr *tar.Header, tr io.Reader) error {
 		if hdr.Typeflag != tar.TypeReg {
 			return nil // Skip non-regular files
 		}
@@ -434,7 +434,7 @@ func readCompose(ctx context.Context, provider compose.BlobProvider, app *appCtx
 	defer srcReader.Close()
 
 	var composeBytes []byte
-	err = walkVerifiedTar(srcReader, func(hdr *tar.Header, tr io.Reader) error {
+	err = bundle.Walk(srcReader, func(hdr *tar.Header, tr io.Reader) error {
 		// TODO: support different compose file names and multi-file compose projects
 		if hdr.Name == "docker-compose.yml" {
 			b, err := io.ReadAll(tr)
@@ -449,36 +449,6 @@ func readCompose(ctx context.Context, provider compose.BlobProvider, app *appCtx
 		return nil, nil, err
 	}
 	return composeBytes, composeDesc, nil
-}
-
-// walkVerifiedTar decompresses the tar archive read from src and calls fn for each entry. Then
-// it reads src to its end, because a verifying reader checks the blob digest and size only at
-// EOF, and the archive can end before the blob does.
-func walkVerifiedTar(src io.Reader, fn func(hdr *tar.Header, tr io.Reader) error) error {
-	r, err := compression.DecompressStream(src)
-	if err != nil {
-		return err
-	}
-	tr := tar.NewReader(r)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break // End of archive
-		}
-		if err == nil {
-			err = fn(hdr, tr)
-		}
-		if err != nil {
-			r.Close()
-			return err
-		}
-	}
-	// The decompressor may still be reading src, so stop it before reading src directly.
-	if err := r.Close(); err != nil {
-		return err
-	}
-	_, err = io.Copy(io.Discard, src)
-	return err
 }
 
 func readAndLoadComposeProject(ctx context.Context, provider compose.BlobProvider, app *appCtx) (*composetypes.Project, *ocispec.Descriptor, error) {
