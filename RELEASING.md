@@ -1,9 +1,7 @@
 # RELEASING
 
-This project publishes GitHub Releases containing:
-
-- Linux binaries (amd64, arm64)
-- Debian `.deb` packages (amd64, arm64)
+A GitHub Release contains the source code and the release notes only: no binaries are attached to it.
+The Debian `.deb` packages (amd64, arm64) are published to the package archive.
 
 A release is created automatically by GitHub Actions when a tag matching `v*` is pushed.
 
@@ -32,6 +30,13 @@ make release-prep VERSION=1.1.0 # version without "v" prefix
 * It must not be UNRELEASED, set `unstable` by default.
 * If needed, edit debian/changelog manually.
 
+### Write the release notes
+
+Add `release-notes/v1.1.0.md`; it becomes the text of the GitHub Release.
+Start with what the release means for a user, followed by a numbered list of the key changes.
+Then add the sections that apply: `New features`, `Bug fixes`, `Changes`, `Upgrade notes`.
+See the previous releases in `release-notes/` for an example.
+
 ### Build and test locally
 
 ```bash
@@ -43,7 +48,7 @@ make deb-test
 ### Commit And Open a PR
 
 ```bash
-git add debian/changelog
+git add debian/changelog release-notes/v1.1.0.md
 git commit -m "debian: release 1.1.0"
 git push -u origin changelog/v1.1.0
 ```
@@ -61,14 +66,16 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 
-This triggers GitHub Actions to build artifacts and create the GitHub Release:
+This triggers GitHub Actions to build the binaries and the Debian packages, and to create the GitHub Release.
+The workflow refuses a tag that is not on main, that does not match the version in `debian/changelog`,
+that has no release notes, or whose commit has not passed the tests.
 
-* Linux binaries for amd64 and arm64.
-* Debian artifacts (`"deb"`) for amd64 and arm64.
+The packages are kept as artifacts of the workflow run for 90 days, so publish them to the archive within that time.
 
 ### Publish Debian Packages to Archive
 
-Assume we are releasing v1.1.0
+Assume we are releasing v1.1.0. The first script needs `gh` and `gsutil`, both logged in;
+it takes the packages from the workflow run of the tag.
 
 ```
  mkdir /tmp/archive
