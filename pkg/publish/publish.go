@@ -355,7 +355,8 @@ func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string,
 			}
 			var r io.Reader = tr
 			var h hash.Hash
-			if !hdr.FileInfo().IsDir() {
+			// The index is checked by opening each installed file, so it cannot list a link.
+			if hdr.Typeflag == tar.TypeReg {
 				if hdr.Size > v1.AppBundleFileMaxSize {
 					return nil, nil, fmt.Errorf("size of app bundle file exceeds the maximum allowed;"+
 						" file: %s, max allowed: %d, size: %d", hdr.Name, v1.AppBundleFileMaxSize, len(composeContent))
