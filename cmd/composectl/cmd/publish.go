@@ -36,9 +36,10 @@ type (
 
 func init() {
 	publishCmd := &cobra.Command{
-		Use:   "publish <ref> [comma,separated,arch,list]",
-		Short: "publish <ref> [comma,separated,arch,list]",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:         "publish <ref> [comma,separated,arch,list]",
+		Short:       "publish <ref> [comma,separated,arch,list]",
+		Args:        cobra.RangeArgs(1, 2),
+		Annotations: map[string]string{noRootsAnnotation: ""},
 	}
 	opts := publishOptions{}
 	publishCmd.Flags().StringVarP(&opts.ComposeFile, "file", "f", "docker-compose.yml", "A path to a compose project file")

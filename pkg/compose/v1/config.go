@@ -72,6 +72,21 @@ func WithProxy(proxy compose.ProxyProvider) ConfigOpt {
 	}
 }
 
+// DefaultRoots returns the store and compose roots used when none is set.
+func DefaultRoots() (storeRoot string, composeRoot string, err error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		// TODO: print log
+		homeDir, err = os.Getwd()
+		if err != nil {
+			return "", "", fmt.Errorf("failed to get the user's home and current working directory: %s",
+				err.Error())
+		}
+	}
+	return path.Join(homeDir, DefaultRootDir, DefaultStoreDir),
+		path.Join(homeDir, DefaultRootDir, DefaultComposeDir), nil
+}
+
 func NewDefaultConfig(options ...ConfigOpt) (*compose.Config, error) {
 	opts := &ConfigOpts{
 		ConnectTimeout: DefaultConnectTimeout,
@@ -81,24 +96,17 @@ func NewDefaultConfig(options ...ConfigOpt) (*compose.Config, error) {
 		opt(opts)
 	}
 
-	var err error
-	var homeDir string
 	if len(opts.StoreRoot) == 0 || len(opts.ComposeRoot) == 0 {
-		homeDir, err = os.UserHomeDir()
+		storeRoot, composeRoot, err := DefaultRoots()
 		if err != nil {
-			// TODO: print log
-			homeDir, err = os.Getwd()
-			if err != nil {
-				return nil, fmt.Errorf("failed to get the user's home and current working directory: %s",
-					err.Error())
-			}
+			return nil, err
 		}
-	}
-	if len(opts.StoreRoot) == 0 {
-		opts.StoreRoot = path.Join(homeDir, DefaultRootDir, DefaultStoreDir)
-	}
-	if len(opts.ComposeRoot) == 0 {
-		opts.ComposeRoot = path.Join(homeDir, DefaultRootDir, DefaultComposeDir)
+		if len(opts.StoreRoot) == 0 {
+			opts.StoreRoot = storeRoot
+		}
+		if len(opts.ComposeRoot) == 0 {
+			opts.ComposeRoot = composeRoot
+		}
 	}
 	if len(opts.UpdateDBPath) == 0 {
 		opts.UpdateDBPath = path.Join(opts.StoreRoot, DefaultDBFileName)
