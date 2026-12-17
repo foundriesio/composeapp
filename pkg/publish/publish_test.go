@@ -86,3 +86,30 @@ func writeFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestCreateTgzIndexesRegularFilesOnly(t *testing.T) {
+	appDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(appDir, "docker-compose.yml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "file"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/bin/python3", filepath.Join(appDir, "symlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(appDir, "file"), filepath.Join(appDir, "hardlink")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, index, err := createTgz([]byte("services: {}\n"), appDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Of two hard links, the archive holds the first one as the file.
+	_, hasFile := index["file"]
+	_, hasHardlink := index["hardlink"]
+	if _, hasSymlink := index["symlink"]; hasSymlink || hasFile == hasHardlink || len(index) != 2 {
+		t.Fatalf("unexpected index: %v", index)
+	}
+}
