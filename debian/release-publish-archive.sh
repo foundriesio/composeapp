@@ -110,4 +110,6 @@ echo "Files the upload will send:"
 gsutil -m rsync -r -n ${pubdir}/ gs://fioup.foundries.io/ 2>&1 | grep '^Would' || echo "  nothing"
 echo
 
-echo Everything is staged. Now run: gsutil -m rsync -r ${pubdir}/ gs://fioup.foundries.io/
+echo "Everything is staged. Now upload the packages, then the indexes:"
+echo " gsutil -m rsync -r -x 'pkg/deb/dists/.*' ${pubdir}/ gs://fioup.foundries.io/"
+echo " gsutil -m -h 'Cache-Control:no-cache, max-age=0' rsync -r ${pubdir}/pkg/deb/dists/ gs://fioup.foundries.io/pkg/deb/dists/"
