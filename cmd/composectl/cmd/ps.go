@@ -27,6 +27,8 @@ type (
 		State  string `json:"state"`
 		Status string `json:"status"`
 		Health string `json:"health,omitempty"`
+
+		completed bool // a one-time service that exited with code 0
 	}
 	App struct {
 		URI           string                `json:"uri"`
@@ -139,7 +141,6 @@ func getAppsStatus(ctx context.Context, appRefs []string, runningApps map[string
 			panic(fmt.Errorf("failed to get app tree for %s", app.Name()))
 		}
 		var appServices []*Service
-		appState := "running"
 		for _, imageNode := range composeTree.Children {
 			imageUri := imageNode.Ref()
 
@@ -154,7 +155,6 @@ func getAppsStatus(ctx context.Context, appRefs []string, runningApps map[string
 					Image: imageUri,
 					State: "missing",
 				})
-				appState = "not running"
 				continue
 			}
 			appServiceHash := imageNode.Descriptor.Annotations[v1.AppServiceHashLabelKey]
@@ -166,7 +166,6 @@ func getAppsStatus(ctx context.Context, appRefs []string, runningApps map[string
 						State:  "unknown",
 						Status: "no config hash",
 					})
-					appState = "unknown"
 					continue
 				}
 				if fsrv.Hash == appServiceHash {
@@ -176,19 +175,15 @@ func getAppsStatus(ctx context.Context, appRefs []string, runningApps map[string
 			}
 			if foundMatchingSrv != nil {
 				appServices = append(appServices, foundMatchingSrv)
-				if len(foundMatchingSrv.State) == 0 || foundMatchingSrv.State != "running" {
-					appState = "not running"
-				}
 			} else {
 				appServices = append(appServices, &Service{
 					Image:  imageUri,
 					State:  "missing",
 					Status: "config hash mismatch",
 				})
-				appState = "not running"
 			}
 		}
-		appStatuses[appRef].State = appState
+		appStatuses[appRef].State = servicesState(appServices)
 		appStatuses[appRef].Services = appServices
 	}
 
@@ -247,6 +242,37 @@ func checkAppInStore(storeApps []*compose.AppRef, appName string) []*compose.App
 	}
 	return foundApps
 }
+
+// servicesState returns the state of an app with the given services. The app is running if at least
+// one service is running and the others are running or completed, as one-time services do. It is
+// unknown if it would be running but has a service that cannot be matched to the app.
+func servicesState(services []*Service) string {
+	running, unknown := false, false
+	for _, srv := range services {
+		switch {
+		case srv.State == "running":
+			running = true
+		case srv.State == "unknown":
+			unknown = true
+		case !srv.completed:
+			return "not running"
+		}
+	}
+	if !running {
+		return "not running"
+	}
+	if unknown {
+		return "unknown"
+	}
+	return "running"
+}
+
+// isCompleted tells if a container exited with code 0 and has no restart policy that is meant to
+// keep it running.
+func isCompleted(state *container.State, policy container.RestartPolicy) bool {
+	return state.Status == "exited" && state.ExitCode == 0 && !policy.IsAlways() && !policy.IsUnlessStopped()
+}
+
 func getAllAppStatuses(ctx context.Context, quiet bool) map[string]*App {
 	store, err := v1.NewAppStore(config.StoreRoot, config.Platform)
 	DieNotNil(err)
@@ -268,7 +294,12 @@ func getAllAppStatuses(ctx context.Context, quiet bool) map[string]*App {
 			}
 			continue
 		}
-		health := compose.GetServiceHealth(ctx, dockerClient, c.ID)
+		var health string
+		var completed bool
+		if info, err := dockerClient.ContainerInspect(ctx, c.ID); err == nil && info.State != nil && info.HostConfig != nil {
+			health = compose.ServiceHealth(info.State)
+			completed = isCompleted(info.State, info.HostConfig.RestartPolicy)
+		}
 
 		appName := path.Base(workDir)
 		srv := &Service{
@@ -279,12 +310,11 @@ func getAllAppStatuses(ctx context.Context, quiet bool) map[string]*App {
 			State:  c.State,
 			Status: c.Status,
 			Health: health,
+
+			completed: completed,
 		}
 		if app, ok := foundApps[appName]; ok {
 			app.Services = append(app.Services, srv)
-			if c.State != "running" {
-				app.State = "not running"
-			}
 		} else {
 			var appUri string
 			appsFoundInStore := checkAppInStore(storeApps, appName)
@@ -294,11 +324,13 @@ func getAllAppStatuses(ctx context.Context, quiet bool) map[string]*App {
 			foundApps[appName] = &App{
 				URI:      appUri,
 				Name:     appName,
-				State:    c.State,
 				Services: []*Service{srv},
 				InStore:  len(appsFoundInStore) > 0,
 			}
 		}
+	}
+	for _, app := range foundApps {
+		app.State = servicesState(app.Services)
 	}
 	return foundApps
 }

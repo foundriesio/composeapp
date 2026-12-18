@@ -520,19 +520,22 @@ func loadAppTrees(ctx context.Context,
 
 func GetServiceHealth(ctx context.Context, dockerClient *dockerClient.Client, containerID string) (health string) {
 	if cInfo, err := dockerClient.ContainerInspect(ctx, containerID); err == nil && cInfo.State != nil {
-		if cInfo.State.Health != nil {
-			// if health check is defined, use its status
-			health = cInfo.State.Health.Status
-		} else if cInfo.State.Status == "created" ||
-			cInfo.State.Status == "running" ||
-			(cInfo.State.Status == "exited" && cInfo.State.ExitCode == 0) {
-			// if no health check is defined, but container is created or running or
-			// exited with zero exit code (one shot services), then consider it healthy.
-			// The container statuses are: [created|restarting|running|removing|paused|exited|dead]
-			health = "healthy"
-		} else {
-			health = "unhealthy"
-		}
+		health = ServiceHealth(cInfo.State)
 	}
 	return
+}
+
+// ServiceHealth returns the health of a service by the state of its container.
+func ServiceHealth(state *container.State) string {
+	if state.Health != nil {
+		// if health check is defined, use its status
+		return state.Health.Status
+	}
+	if state.Status == "created" || state.Status == "running" || (state.Status == "exited" && state.ExitCode == 0) {
+		// if no health check is defined, but container is created or running or
+		// exited with zero exit code (one shot services), then consider it healthy.
+		// The container statuses are: [created|restarting|running|removing|paused|exited|dead]
+		return "healthy"
+	}
+	return "unhealthy"
 }

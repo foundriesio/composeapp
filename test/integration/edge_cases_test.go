@@ -211,6 +211,36 @@ services:
 	}
 }
 
+func TestAppWithOneTimeService(t *testing.T) {
+	app := f.NewApp(t, `
+services:
+  main:
+    image: registry:5000/factory/runner-image:v0.1
+    command: sh -c "while true; do sleep 60; done"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+  setup:
+    image: registry:5000/factory/runner-image:v0.1
+    command: "true"
+`)
+	app.Publish(t)
+	app.Pull(t)
+	defer app.Remove(t)
+	app.Install(t)
+	defer app.Uninstall(t)
+	app.Up(t)
+	defer app.Stop(t)
+
+	app.CheckRunning(t)
+
+	var all map[string]composectl.App
+	f.Check(t, json.Unmarshal(aklite(t, "ps", "--format", "json"), &all))
+	if status := all[app.Name]; status.State != "running" || len(status.Services) != 2 {
+		t.Errorf("ps does not report app %s running with two services: %+v", app.Name, status)
+	}
+}
+
 func TestCheckAndPullOffline(t *testing.T) {
 	appComposeDef := `
 services:
