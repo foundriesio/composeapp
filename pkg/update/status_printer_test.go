@@ -175,6 +175,18 @@ const (
 	dockerBLoaded = "\tbbbb  [=========================] 100%"
 )
 
+// A dockerd that reports no layer progress must not be shown as loading an image of 0 layers.
+func TestRenderImageWithoutLayerEvents(t *testing.T) {
+	want := "Loading image img\nImage loaded: img  (0.1s)\n"
+	got := render(t, false, 0, []compose.InstallProgress{
+		layer(compose.ImageLoadStateImageLoading, "img", "", 0, 0, 0),
+		layer(compose.ImageLoadStateImageLoaded, "img", "", 0, 0, 0),
+	})
+	if got != want {
+		t.Fatalf("unexpected output:\n%q\nwant:\n%q", got, want)
+	}
+}
+
 func TestRenderDockerLoadRouteWithTTY(t *testing.T) {
 	want := "Loading image img\n" +
 		table(0, dockerA10) +

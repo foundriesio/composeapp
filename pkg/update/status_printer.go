@@ -329,9 +329,12 @@ func (t *imageTable) redraw(indentation int) bool {
 	return true
 }
 
-// summary describes the loaded image: its layers, those that existed when there were any, and
-// the time from its loading being reported to its last layer loaded.
+// summary describes the loaded image: the time its loading took and, when layers were reported,
+// their count and how many of them existed.
 func (t *imageTable) summary() string {
+	if len(t.rows) == 0 {
+		return seconds(now().Sub(t.started))
+	}
 	layers := "layers"
 	if len(t.rows) == 1 {
 		layers = "layer"
