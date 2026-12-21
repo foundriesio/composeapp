@@ -34,8 +34,9 @@ import (
 // once the lease is deleted.
 
 const (
-	// MinDockerVersionForCtrdInstall is the oldest dockerd on which `docker image ls` lists an image
-	// whose compressed layers are not in containerd; `ps` and `check --install` read that list.
+	// MinDockerVersionForCtrdInstall is the oldest dockerd this install is used with. `ps` and
+	// `check --install` need `docker image ls` to list an image whose compressed layers are not in
+	// containerd.
 	MinDockerVersionForCtrdInstall = "29.5.2"
 
 	installLeasePrefix = "composectl/install/"
