@@ -42,7 +42,15 @@ func RemoveApps(ctx context.Context, cfg *Config, appRefs []string, options ...R
 		if err != nil {
 			return err
 		}
-		if appsStatus.AreRunning() {
+		superseded, err := appsStatus.supersededApps(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		running, err := appsStatus.hasRunningApp(ctx, cfg, superseded)
+		if err != nil {
+			return err
+		}
+		if running {
 			return fmt.Errorf("cannot remove running apps; stop and uinstall them before removing")
 		}
 		if appsStatus.AreInstalled() {

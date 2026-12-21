@@ -59,32 +59,22 @@ func UninstallApps(ctx context.Context, cfg *Config, appRefs []string, options .
 		if err != nil {
 			return err
 		}
-		if status.AreRunning() {
+		superseded, err := status.supersededApps(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		running, err := status.hasRunningApp(ctx, cfg, superseded)
+		if err != nil {
+			return err
+		}
+		if running {
 			return ErrUninstallRunningApps
 		}
-
-		store, err := cfg.AppStoreFactory()
-		if err != nil {
-			return err
-		}
-		appInStoreRefs, err := store.ListApps(ctx)
-		if err != nil {
-			return err
-		}
-		appsInStore := make(map[string]int)
-		for _, ref := range appInStoreRefs {
-			appsInStore[ref.Name] += 1
-		}
 		for _, app := range status.Apps {
-			if appsInStore[app.Name()] > 1 {
-				// Multiple versions of the same app exist in the store.
-				// If the version being removed is not installed, another version may still be
-				// installed and using the same compose directory. In that case, keep the app
-				// compose directory; otherwise we could remove compose files needed by the
-				// other installed version.
-				if _, isNotInstalled := status.NotInstalledCompose[app.Ref().Digest]; isNotInstalled {
-					continue
-				}
+			if superseded[app.Ref().Digest] {
+				// Another version of the app may be installed and using the same compose
+				// directory, so keep it.
+				continue
 			}
 			if err = os.RemoveAll(cfg.GetAppComposeDir(app.Name())); err != nil {
 				return err

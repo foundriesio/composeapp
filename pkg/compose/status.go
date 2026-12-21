@@ -18,6 +18,7 @@ import (
 const (
 	AppServiceHashLabelKey = "io.compose-spec.config-hash"
 	ServiceLabel           = "com.docker.compose.service"
+	workingDirLabel        = "com.docker.compose.project.working_dir"
 )
 
 type (
@@ -128,6 +129,73 @@ func (e *ErrImageInstall) Error() string {
 
 func (s *AppsStatus) AreRunning() bool {
 	return len(s.NotRunningApps) == 0
+}
+
+// supersededApps returns the apps that are not installed while another version of them from the
+// store is. A container of such an app's compose project belongs to the installed version.
+func (s *AppsStatus) supersededApps(ctx context.Context, cfg *Config) (map[digest.Digest]bool, error) {
+	store, err := cfg.AppStoreFactory()
+	if err != nil {
+		return nil, err
+	}
+	refs, err := store.ListApps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	superseded := map[digest.Digest]bool{}
+	for _, app := range s.Apps {
+		if _, notInstalled := s.NotInstalledCompose[app.Ref().Digest]; !notInstalled {
+			continue
+		}
+		var others []string
+		for _, ref := range refs {
+			if ref.Name == app.Name() && ref.Digest != app.Ref().Digest {
+				others = append(others, ref.String())
+			}
+		}
+		if len(others) == 0 {
+			continue
+		}
+		status, err := CheckAppsStatus(ctx, cfg, others, WithCheckRunning(false), WithQuickCheckFetch(true))
+		if err != nil {
+			return nil, err
+		}
+		superseded[app.Ref().Digest] = len(status.NotInstalledCompose) < len(status.Apps)
+	}
+	return superseded, nil
+}
+
+// hasRunningApp tells if any of the apps, except the skipped ones, has a container that is not
+// stopped.
+func (s *AppsStatus) hasRunningApp(ctx context.Context, cfg *Config, skip map[digest.Digest]bool) (bool, error) {
+	cli, err := GetDockerClient(cfg.DockerHost)
+	if err != nil {
+		return false, err
+	}
+	defer cli.Close()
+	ctrs, err := cli.ContainerList(ctx, container.ListOptions{All: true})
+	if err != nil {
+		return false, err
+	}
+	running := runningApps(ctrs)
+	for _, app := range s.Apps {
+		if !skip[app.Ref().Digest] && running[app.Name()] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// runningApps returns the names of the apps that have a container that is not stopped. A container
+// belongs to the app whose compose project it was created from.
+func runningApps(ctrs []container.Summary) map[string]bool {
+	apps := map[string]bool{}
+	for _, ctr := range ctrs {
+		if ctr.State == "running" || ctr.State == "restarting" || ctr.State == "paused" {
+			apps[path.Base(ctr.Labels[workingDirLabel])] = true
+		}
+	}
+	return apps
 }
 
 func (s *AppsStatus) AreInstalled() bool {

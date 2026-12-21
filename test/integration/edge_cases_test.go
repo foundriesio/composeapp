@@ -3,6 +3,7 @@ package e2e_tests
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	composectl "github.com/foundriesio/composeapp/cmd/composectl/cmd"
 	"github.com/foundriesio/composeapp/pkg/compose"
 	v1 "github.com/foundriesio/composeapp/pkg/compose/v1"
@@ -369,4 +370,64 @@ services:
 	f.Check(t, os.WriteFile(bundlePath, bytes.Repeat([]byte("x"), int(bundleDesc.Size)), 0644))
 
 	checkRepairedBlob(t, app, bundleDesc.Digest)
+}
+
+// Neither uninstall nor rm may touch an app that has a running service, also when another service
+// of it failed or when another app in the same command is not running.
+func TestRunningAppIsNotUninstalledOrRemoved(t *testing.T) {
+	const service = `
+  %s:
+    image: registry:5000/factory/runner-image:v0.1
+    command: %s
+`
+	running := f.NewApp(t, "services:"+fmt.Sprintf(service, "main", `sh -c "while true; do sleep 60; done"`)+
+		fmt.Sprintf(service, "failed", `"false"`))
+	// the same service as in the running app: its container must not count for this app
+	stopped := f.NewApp(t, "services:"+fmt.Sprintf(service, "main", `sh -c "while true; do sleep 60; done"`))
+	for _, app := range []*f.App{running, stopped} {
+		app.Publish(t)
+		app.Pull(t)
+		defer app.Remove(t)
+	}
+	// another version of the running app, pulled later and never installed
+	fetched := f.NewApp(t, "services:"+fmt.Sprintf(service, "main", `sh -c "while true; do sleep 61; done"`), running.Name)
+	fetched.Publish(t)
+	defer fetched.Remove(t)
+	running.Install(t)
+	defer running.Uninstall(t)
+	running.Up(t)
+	defer running.Stop(t)
+
+	expectRunningErr := func(args ...string) {
+		t.Helper()
+		if out := f.RunCmdExpectFail(t, "", args...); !bytes.Contains(out, []byte("running")) {
+			t.Fatalf("`%s` failed for another reason: %s", args[0], out)
+		}
+	}
+	expectRunningErr("rm", running.PublishedUri, stopped.PublishedUri)
+	for _, app := range []*f.App{running, stopped} {
+		if !bytes.Contains(f.RunCmd(t, "ls"), []byte(app.Name)) {
+			t.Fatalf("app %s is removed from the store", app.Name)
+		}
+	}
+
+	stopped.Install(t)
+	// runs while the other app is still running, which must not block it
+	defer stopped.Uninstall(t)
+	expectRunningErr("uninstall", "--prune=false", running.Name)
+	expectRunningErr("uninstall", "--prune=false", running.Name, stopped.Name)
+	// a changed compose project makes the app count as not installed; it is still running
+	composeFile := path.Join(f.AppComposeRootRoot, running.Name, "docker-compose.yml")
+	content, err := os.ReadFile(composeFile)
+	f.Check(t, err)
+	f.Check(t, os.WriteFile(composeFile, append(content, "\n# changed\n"...), 0o640))
+	expectRunningErr("uninstall", "--prune=false", running.Name)
+	// a version that is only pulled does not make the running one removable
+	fetched.Pull(t)
+	expectRunningErr("rm", running.PublishedUri)
+	for _, app := range []*f.App{running, stopped} {
+		if _, err := os.Stat(path.Join(f.AppComposeRootRoot, app.Name)); err != nil {
+			t.Fatalf("app %s is uninstalled: %v", app.Name, err)
+		}
+	}
 }

@@ -2,6 +2,7 @@ package e2e_tests
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"testing"
 
@@ -589,6 +590,59 @@ services:
 	f.Check(t, err)
 	if failureCount != 0 {
 		t.Fatalf("there is/are %d failed updates, expected %d\n", failureCount, 0)
+	}
+}
+
+// An update that keeps a service unchanged must be able to prune the old app version, although
+// the new version runs a container that matches a service of the old one.
+func TestUpdatePrunesOldVersionWithUnchangedService(t *testing.T) {
+	const appDef = `
+services:
+  unchanged:
+    image: registry:5000/factory/runner-image:v0.1
+    command: sh -c "while true; do sleep 60; done"
+  changed:
+    image: registry:5000/factory/runner-image:v0.1
+    command: sh -c "while true; do sleep %d; done"
+`
+	v1 := f.NewApp(t, fmt.Sprintf(appDef, 70))
+	v1.Publish(t)
+	v2 := f.NewApp(t, fmt.Sprintf(appDef, 80), v1.Name)
+	v2.Publish(t)
+
+	cfg := f.NewTestConfig(t)
+	ctx := context.Background()
+	defer func() {
+		// one version at a time: the pruned one is not in the store anymore
+		for _, app := range []*f.App{v2, v1} {
+			uris := []string{app.PublishedUri}
+			_ = compose.StopApps(ctx, cfg, uris)
+			_ = compose.UninstallApps(ctx, cfg, uris, compose.WithImagePruning())
+			_ = compose.RemoveApps(ctx, cfg, uris, compose.WithCheckStatus(false))
+		}
+	}()
+	for _, app := range []*f.App{v1, v2} {
+		uris := []string{app.PublishedUri}
+		updateRunner, err := update.NewUpdate(cfg, "target-"+app.PublishedUri)
+		f.Check(t, err)
+		f.Check(t, updateRunner.Init(ctx, uris))
+		f.Check(t, updateRunner.Fetch(ctx))
+		if app == v2 {
+			f.Check(t, compose.StopApps(ctx, cfg, []string{v1.PublishedUri}))
+		}
+		f.Check(t, updateRunner.Install(ctx))
+		f.Check(t, updateRunner.Start(ctx))
+		f.Check(t, updateRunner.Complete(ctx, update.CompleteWithPruning()))
+	}
+	v2.CheckRunning(t)
+	v2Ref, err := compose.ParseAppRef(v2.PublishedUri)
+	f.Check(t, err)
+	apps, err := compose.ListApps(ctx, cfg)
+	f.Check(t, err)
+	for _, app := range apps {
+		if app.Name() == v1.Name && app.Ref().Digest != v2Ref.Digest {
+			t.Fatalf("the old app version is not pruned: %s", app.Ref().String())
+		}
 	}
 }
 
