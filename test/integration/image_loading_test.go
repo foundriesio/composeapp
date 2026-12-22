@@ -78,9 +78,22 @@ func loadImages(t *testing.T, ctx context.Context, cli *client.Client, app compo
 		}
 	}
 
+	info, err := compose.GetDockerInfo(ctx, cli)
+	f.Check(t, err)
+
 	var appImageRefs []string
 	for _, imageNode := range app.GetComposeRoot().Children {
 		imageRoot := imageNode
+		if info.Snapshotter() != "" {
+			// the containerd image store keeps the image as published, under the names of its root
+			imageRef, err := compose.ParseImageRef(imageRoot.Ref())
+			f.Check(t, err)
+			appImageRefs = append(appImageRefs, imageRoot.Ref(), imageRef.GetTagRef())
+			if _, err := cli.ImageInspect(ctx, imageRoot.Ref()); err != nil {
+				t.Fatalf("image is not found by its pinned reference: %v", err)
+			}
+			continue
+		}
 		for {
 			imageRef, err := compose.ParseImageRef(imageRoot.Ref())
 			f.Check(t, err)
@@ -236,4 +249,61 @@ services:
 		_, err = cli.ImagesPrune(context.Background(), filters.NewArgs(filters.Arg("dangling", "false")))
 		f.Check(t, err)
 	}()
+}
+
+// TestAppImageLoadingIfPulledBySkopeo: the store of an app pulled by skopeo may lack the root of
+// an image as published, its images are loaded anyway.
+func TestAppImageLoadingIfPulledBySkopeo(t *testing.T) {
+	appComposeDef := `
+services:
+  srvs-01:
+    image: registry:5000/factory/runner-image:v0.1
+    command: sh -c "while true; do sleep 60; done"
+`
+	app := f.NewApp(t, appComposeDef)
+	app.Publish(t)
+
+	app.PullAppImagesWithSkopeo(t)
+	defer app.Remove(t)
+
+	ctx := context.Background()
+	cli, err := compose.GetDockerClient("")
+	f.Check(t, err)
+	defer cli.Close()
+
+	store, err := v1.NewAppStore(f.AppStoreRoot, platforms.DefaultSpec())
+	f.Check(t, err)
+	composeApp, err := v1.NewAppLoader().LoadAppTree(ctx, store, platforms.Default(), app.PublishedUri)
+	f.Check(t, err)
+
+	// the short digest tags of an image root and, if the root is an index, of its manifest
+	var imageTags []string
+	for _, imageRoot := range composeApp.GetComposeRoot().Children {
+		err := imageRoot.Walk(func(node *compose.TreeNode, _ int) error {
+			if node.Type == compose.BlobTypeImageConfig || node.Type == compose.BlobTypeImageLayer {
+				return nil
+			}
+			imageRef, err := compose.ParseImageRef(node.Ref())
+			if err == nil {
+				imageTags = append(imageTags, imageRef.GetTagRef())
+			}
+			return err
+		})
+		f.Check(t, err)
+	}
+	defer func() {
+		for _, tag := range imageTags {
+			_, _ = cli.ImageRemove(ctx, tag, dockerimage.RemoveOptions{Force: true})
+		}
+	}()
+
+	f.Check(t, compose.LoadImages(ctx, cli, composeApp, compose.GetBlobsRootFor(f.AppStoreRoot)))
+
+	for _, imageRoot := range composeApp.GetComposeRoot().Children {
+		imageRef, err := compose.ParseImageRef(imageRoot.Ref())
+		f.Check(t, err)
+		if _, err := cli.ImageInspect(ctx, imageRef.GetTagRef()); err != nil {
+			t.Fatalf("image is not loaded: %v", err)
+		}
+	}
 }
