@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 func NewTarStreamer() *tarStreamer {
@@ -20,6 +21,14 @@ func NewTarStreamer() *tarStreamer {
 func (ts *tarStreamer) Close() error {
 	ts.w.Close()
 	return ts.tw.Close()
+}
+
+// CloseWithError ends the archive; with an error the reader fails with it instead of ending.
+func (ts *tarStreamer) CloseWithError(err error) {
+	if err == nil {
+		err = ts.tw.Close()
+	}
+	ts.w.CloseWithError(err)
 }
 
 func (ts *tarStreamer) Reader() io.Reader {
@@ -37,14 +46,15 @@ func (ts *tarStreamer) WriteFileData(data []byte, dataFileName string) (err erro
 
 func (ts *tarStreamer) WriteFiles(files []string) (err error) {
 	for _, path := range files {
-		if err := ts.writeFile(path); err != nil {
+		if err := ts.WriteFileAs(path, filepath.Base(path)); err != nil {
 			return err
 		}
 	}
 	return err
 }
 
-func (ts *tarStreamer) writeFile(path string) (err error) {
+// WriteFileAs writes the file at path to the archive under the given name.
+func (ts *tarStreamer) WriteFileAs(path, name string) (err error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -53,8 +63,7 @@ func (ts *tarStreamer) writeFile(path string) (err error) {
 	if err != nil {
 		return err
 	}
-	// do we really need it?
-	hdr.Name = fi.Name()
+	hdr.Name = name
 	hdr.Format = tar.FormatPAX
 
 	f, err := os.Open(path)

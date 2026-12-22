@@ -7,12 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"strings"
 
+	ctrdimages "github.com/containerd/containerd/images"
+	distref "github.com/distribution/reference"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/jsonmessage"
 	"github.com/foundriesio/composeapp/internal/progress"
+	"github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/specs-go"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -157,8 +162,12 @@ func LoadImages(ctx context.Context,
 		return fmt.Errorf("failed to generate image load manifests: %w", err)
 	}
 
+	// The store of an app pulled by skopeo lacks the root of a multi-platform image as published,
+	// such an image is loaded from the legacy archive.
+	useOCILayout := isCtrd && hasAllBlobs(app.GetComposeRoot().Children, blobsRoot)
+
 	var blobPaths []string
-	if !options.ReadBlobsFromStore {
+	if !useOCILayout && !options.ReadBlobsFromStore {
 		// A set of blobs (union) across all images to be loaded to the docker store
 		blobs := make(map[string]bool)
 		for _, m := range imageLoadManifests {
@@ -188,6 +197,11 @@ func LoadImages(ctx context.Context,
 	// Report any error that occurs during the write operation through the `errCh` channel.
 	errCh := make(chan error, 1)
 	go func() {
+		if useOCILayout {
+			// a failure to write the archive fails the load request
+			ts.CloseWithError(writeOCILayout(ts, app.GetComposeRoot().Children, blobsRoot))
+			return
+		}
 		defer ts.Close()
 		err := ts.WriteFileData(manifestData, "manifest.json")
 		if err != nil {
@@ -233,6 +247,76 @@ func reportProgressIfEnabled(ctx context.Context, opts *LoadImageOptions, p, las
 		opts.ProgressReporter.Send(ctx, *p)
 	}
 	*last = *p
+}
+
+// writeOCILayout writes the images as an OCI image layout, each named by its pinned reference and
+// by its short digest tag.
+// The containerd image store keeps the blobs of a layout as they are, so that an image is found by
+// the digest of its root; out of a legacy archive it makes a new manifest with a digest of its own.
+func writeOCILayout(ts *tarStreamer, images []*TreeNode, blobsRoot string) error {
+	index := v1.Index{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: v1.MediaTypeImageIndex}
+	var blobs []digest.Digest
+	seen := make(map[digest.Digest]bool)
+	for _, image := range images {
+		ref, err := ParseImageRef(image.Ref())
+		if err != nil {
+			return err
+		}
+		for _, name := range []string{image.Ref(), ref.GetTagRef()} {
+			index.Manifests = append(index.Manifests, v1.Descriptor{
+				MediaType:   image.Descriptor.MediaType,
+				Digest:      image.Descriptor.Digest,
+				Size:        image.Descriptor.Size,
+				Annotations: map[string]string{ctrdimages.AnnotationImageName: name},
+			})
+		}
+		err = image.Walk(func(node *TreeNode, _ int) error {
+			if !seen[node.Descriptor.Digest] {
+				seen[node.Descriptor.Digest] = true
+				blobs = append(blobs, node.Descriptor.Digest)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	layout, err := json.Marshal(v1.ImageLayout{Version: v1.ImageLayoutVersion})
+	if err != nil {
+		return err
+	}
+	if err := ts.WriteFileData(layout, v1.ImageLayoutFile); err != nil {
+		return err
+	}
+	indexData, err := json.Marshal(index)
+	if err != nil {
+		return err
+	}
+	if err := ts.WriteFileData(indexData, v1.ImageIndexFile); err != nil {
+		return err
+	}
+	for _, d := range blobs {
+		name := path.Join(v1.ImageBlobsDir, d.Algorithm().String(), d.Encoded())
+		if err := ts.WriteFileAs(path.Join(blobsRoot, d.Encoded()), name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hasAllBlobs tells whether every blob of the images, the image roots included, is in blobsRoot.
+func hasAllBlobs(images []*TreeNode, blobsRoot string) bool {
+	for _, image := range images {
+		err := image.Walk(func(node *TreeNode, _ int) error {
+			_, err := os.Stat(path.Join(blobsRoot, node.Descriptor.Digest.Encoded()))
+			return err
+		})
+		if err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func generateImageLoadingManifestForApp(ctx context.Context, app App, blobsRoot string, options *LoadImageOptions) (imageLoadManifests []*imageLoadManifest, imageURIs []imageURI2RefCounter, layersMap map[string]string, err error) {
@@ -400,7 +484,8 @@ func reportProgressIfContainerd(body io.ReadCloser, imageURIs []imageURI2RefCoun
 			// Remove end line character if present
 			imageRef = strings.TrimSuffix(imageRef, "\n")
 			for indx, img := range imageURIs {
-				if img.URI == imageRef {
+				// dockerd prints the familiar form of a name, e.g. without "docker.io/library/"
+				if img.URI == imageRef || familiarRef(img.URI) == imageRef {
 					reporter.Update(LoadImageProgress{
 						State:   ImageLoadStateImageLoaded,
 						ImageID: img.URI,
@@ -524,4 +609,12 @@ func reportProgressIfDocker(ctx context.Context, body io.ReadCloser, imageURIs [
 		}
 	}
 	return err
+}
+
+func familiarRef(ref string) string {
+	named, err := distref.ParseNormalizedNamed(ref)
+	if err != nil {
+		return ref
+	}
+	return distref.FamiliarString(named)
 }

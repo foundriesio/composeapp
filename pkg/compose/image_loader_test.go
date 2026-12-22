@@ -1,13 +1,19 @@
 package compose
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/docker/docker/pkg/jsonmessage"
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 func TestLoadImages(t *testing.T) {
@@ -151,5 +157,117 @@ func TestReportProgressIfDockerOneMessageLayers(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got events\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestWriteOCILayout: each image is named by its pinned reference and by its short digest tag, both
+// on the root of the image as published, and a blob that two images share is written once.
+func TestWriteOCILayout(t *testing.T) {
+	blobsRoot := t.TempDir()
+	blob := func(content string) *ocispec.Descriptor {
+		d := digest.FromString(content)
+		if err := os.WriteFile(filepath.Join(blobsRoot, d.Encoded()), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return &ocispec.Descriptor{Digest: d, Size: int64(len(content))}
+	}
+	image := func(repo, name string, shared *ocispec.Descriptor) *TreeNode {
+		index, manifest := blob(name+" index"), blob(name+" manifest")
+		index.MediaType = ocispec.MediaTypeImageIndex
+		index.URLs = []string{repo + "@" + index.Digest.String()}
+		return &TreeNode{Descriptor: index, Type: BlobTypeImageIndex, Children: []*TreeNode{{
+			Descriptor: manifest, Type: BlobTypeImageManifest, Children: []*TreeNode{
+				{Descriptor: blob(name + " config"), Type: BlobTypeImageConfig},
+				{Descriptor: shared, Type: BlobTypeImageLayer},
+			}}}}
+	}
+	shared := blob("shared layer")
+	images := []*TreeNode{image("registry:5000/factory/one", "one", shared), image("registry:5000/factory/two", "two", shared)}
+
+	if !hasAllBlobs(images, blobsRoot) {
+		t.Fatal("hasAllBlobs: got false for a complete store")
+	}
+	noRoot := image("registry:5000/factory/three", "three", shared)
+	if err := os.Remove(filepath.Join(blobsRoot, noRoot.Descriptor.Digest.Encoded())); err != nil {
+		t.Fatal(err)
+	}
+	if hasAllBlobs([]*TreeNode{noRoot}, blobsRoot) {
+		t.Fatal("hasAllBlobs: got true for an image whose root is not in the store")
+	}
+
+	ts := NewTarStreamer()
+	errCh := make(chan error, 1)
+	go func() {
+		err := writeOCILayout(ts, images, blobsRoot)
+		ts.CloseWithError(err)
+		errCh <- err
+	}()
+	files := map[string]string{}
+	tr := tar.NewReader(ts.Reader())
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, dup := files[hdr.Name]; dup {
+			t.Fatalf("%s is written twice", hdr.Name)
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[hdr.Name] = string(b)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
+	}
+
+	// oci-layout, index.json, and per image an index, a manifest and a config, plus the shared layer
+	if len(files) != 9 {
+		t.Fatalf("got %d files, want 9: %v", len(files), files)
+	}
+	if files["blobs/sha256/"+shared.Digest.Encoded()] != "shared layer" {
+		t.Fatalf("the shared layer is missing or differs")
+	}
+	if files[ocispec.ImageLayoutFile] != `{"imageLayoutVersion":"1.0.0"}` {
+		t.Fatalf("oci-layout: got %s", files[ocispec.ImageLayoutFile])
+	}
+	var index ocispec.Index
+	if err := json.Unmarshal([]byte(files[ocispec.ImageIndexFile]), &index); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range index.Manifests {
+		if m.MediaType != ocispec.MediaTypeImageIndex || len(m.URLs) != 0 {
+			t.Fatalf("unexpected descriptor: %+v", m)
+		}
+		got = append(got, m.Annotations["io.containerd.image.name"]+" -> "+m.Digest.String())
+	}
+	var want []string
+	for _, img := range images {
+		d := img.Descriptor.Digest
+		repo := strings.SplitN(img.Ref(), "@", 2)[0]
+		want = append(want, img.Ref()+" -> "+d.String(), repo+":"+d.Encoded()[:7]+" -> "+d.String())
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("image names:\ngot:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestReportProgressIfContainerdFamiliarName: dockerd reports a Docker Hub image by its familiar name.
+func TestReportProgressIfContainerdFamiliarName(t *testing.T) {
+	uri := "docker.io/library/busybox@sha256:" + strings.Repeat("a", 64)
+	body := dockerLoadStream(t, []jsonmessage.JSONMessage{
+		{Stream: "Loaded image: busybox@sha256:" + strings.Repeat("a", 64) + "\n"},
+	})
+	r := &collectingReporter{}
+	if err := reportProgressIfContainerd(body, []imageURI2RefCounter{{URI: uri}}, r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got) != 1 || r.got[0].State != ImageLoadStateImageLoaded || r.got[0].ImageID != uri {
+		t.Fatalf("got %+v, want one image loaded update for %s", r.got, uri)
 	}
 }
