@@ -163,6 +163,10 @@ composectl install <app URI>
 composectl uninstall <app URI | app name>
 ```
 
+Stop an app before installing another version of it. The new version is installed into the compose project
+directory of the running one, so an app that mounts files from that directory would see them change, and its
+containers are only recreated at the next run if their service definition changed.
+
 #### Run and Stop App
 
 ```commandline
