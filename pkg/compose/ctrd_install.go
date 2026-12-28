@@ -35,9 +35,10 @@ import (
 
 const (
 	// MinDockerVersionForCtrdInstall is the oldest dockerd this install is used with. `ps` and
-	// `check --install` need `docker image ls` to list an image whose compressed layers are not in
-	// containerd.
-	MinDockerVersionForCtrdInstall = "29.5.2"
+	// `check --install` need dockerd to describe an image whose compressed layers are not in
+	// containerd: 29.0.0 inspects such an image without its architecture, and 28.5.2 lists it
+	// without digests.
+	MinDockerVersionForCtrdInstall = "29.1.3"
 
 	installLeasePrefix = "composectl/install/"
 	// installLeaseSyncedLabel marks an install lease whose snapshots were synced to disk before

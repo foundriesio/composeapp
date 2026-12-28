@@ -83,10 +83,10 @@ func TestIsCtrdInstallTarget(t *testing.T) {
 		}
 	}
 	const local = "unix:///var/run/docker.sock"
-	if !isCtrdInstallTarget(ctrdStore("29.5.2"), local) {
+	if !isCtrdInstallTarget(ctrdStore("29.1.3"), local) {
 		t.Fatal("the containerd image store on the minimum version over a unix socket must qualify")
 	}
-	if isCtrdInstallTarget(ctrdStore("29.5.1"), local) {
+	if isCtrdInstallTarget(ctrdStore("29.1.2"), local) {
 		t.Fatal("a dockerd older than the minimum must not qualify")
 	}
 	if isCtrdInstallTarget(ctrdStore("29.7.2"), "tcp://10.0.0.1:2375") {
@@ -129,7 +129,7 @@ func TestConnectCtrdUsesDockerLoadWithoutSocketAccess(t *testing.T) {
 	}
 
 	// A daemon that never takes the direct install gives no reason.
-	info.ServerVersion = "29.0.0"
+	info.ServerVersion = "29.1.2"
 	if c, reason, err := connectCtrd(context.Background(), info, "unix:///var/run/docker.sock", ""); err != nil || c != nil || reason != "" {
 		t.Fatalf("expected docker load with no reason, got client %v, reason %q, error %v", c, reason, err)
 	}
