@@ -43,7 +43,7 @@ func ctrdRig(t *testing.T) *compose.CtrdClient {
 	cli, err := compose.GetDockerClient("")
 	f.Check(t, err)
 	defer cli.Close()
-	c, err := compose.ConnectCtrdIfInstallTarget(context.Background(), cli)
+	c, _, err := compose.ConnectCtrdIfInstallTarget(context.Background(), cli, "")
 	f.Check(t, err)
 	if c == nil {
 		t.Skip("dockerd does not use the containerd image store")

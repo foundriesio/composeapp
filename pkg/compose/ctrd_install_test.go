@@ -105,6 +105,76 @@ func TestIsCtrdInstallTarget(t *testing.T) {
 	}
 }
 
+// denyWrite makes writable deny the given path for the rest of the test.
+func denyWrite(t *testing.T, denied string) {
+	t.Helper()
+	orig := writable
+	t.Cleanup(func() { writable = orig })
+	writable = func(path string) bool { return path != denied }
+}
+
+func TestConnectCtrdUsesDockerLoadWithoutSocketAccess(t *testing.T) {
+	const socket = "/run/docker/containerd/containerd.sock"
+	info := &DockerInfo{
+		ServerVersion: MinDockerVersionForCtrdInstall,
+		Driver:        "overlayfs",
+		DriverStatus:  [][2]string{{"driver-type", snapshotterPluginType}},
+		Containerd:    &ContainerdInfo{Address: socket},
+	}
+	denyWrite(t, socket)
+	// The socket does not exist: a connection attempt would fail, not return nil.
+	c, reason, err := connectCtrd(context.Background(), info, "unix:///var/run/docker.sock", t.TempDir())
+	if err != nil || c != nil || !strings.Contains(reason, socket) {
+		t.Fatalf("expected docker load because of the socket, got client %v, reason %q, error %v", c, reason, err)
+	}
+
+	// A daemon that never takes the direct install gives no reason.
+	info.ServerVersion = "29.0.0"
+	if c, reason, err := connectCtrd(context.Background(), info, "unix:///var/run/docker.sock", ""); err != nil || c != nil || reason != "" {
+		t.Fatalf("expected docker load with no reason, got client %v, reason %q, error %v", c, reason, err)
+	}
+}
+
+func TestLinkObstacle(t *testing.T) {
+	storeRoot, contentRoot := t.TempDir(), t.TempDir()
+	c := &ctrdClient{contentRoot: contentRoot}
+
+	// A store with nothing pulled yet, next to the content store.
+	if reason, err := c.linkObstacle(storeRoot); err != nil || reason != "" {
+		t.Fatalf("expected no obstacle, got %q, %v", reason, err)
+	}
+	if _, err := c.linkObstacle(filepath.Join(storeRoot, "missing")); err == nil {
+		t.Fatal("a store that cannot be examined must fail")
+	}
+	// A content store that containerd has not created yet.
+	fresh := &ctrdClient{contentRoot: filepath.Join(contentRoot, "daemon", "content")}
+	if reason, err := fresh.linkObstacle(storeRoot); err != nil || reason != "" {
+		t.Fatalf("expected no obstacle for a content store not created yet, got %q, %v", reason, err)
+	}
+
+	orig := deviceOf
+	t.Cleanup(func() { deviceOf = orig })
+	deviceOf = func(path string) (uint64, error) {
+		if path == storeRoot {
+			return 1, nil
+		}
+		return 2, nil
+	}
+	reason, err := c.linkObstacle(storeRoot)
+	if err != nil || !strings.Contains(reason, storeRoot) || !strings.Contains(reason, contentRoot) {
+		t.Fatalf("expected an obstacle naming both filesystems, got %q, %v", reason, err)
+	}
+	// Nothing is linked from an unnamed store, as when leases are pruned.
+	if reason, err := c.linkObstacle(""); err != nil || reason != "" {
+		t.Fatalf("expected no obstacle without a store, got %q, %v", reason, err)
+	}
+
+	denyWrite(t, contentRoot)
+	if reason, err := c.linkObstacle(""); err != nil || !strings.Contains(reason, contentRoot) {
+		t.Fatalf("expected an obstacle naming the content store, got %q, %v", reason, err)
+	}
+}
+
 // fakeImageStore is an images.Store whose Create cancels the install context after the first
 // record, as a cancellation between the two record writes does, and records the deletes.
 type fakeImageStore struct {

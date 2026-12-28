@@ -21,9 +21,10 @@ Deleting the lease lets containerd's GC unlink its name only; the store keeps it
 
 ## Limit
 
-The store and the content store must be on one filesystem: a link across filesystems
-fails the install, naming both paths. The test environment keeps its store on the test
-dockerd's data volume for that.
+The store and the content store must be on one filesystem. A store on another one is
+installed with `docker load`; the two are told apart by device, so a store on another
+mount of the content store's filesystem still fails at the first link, naming both paths.
+The test environment keeps its store on the test dockerd's data volume for that.
 
 ## Per-layer progress
 

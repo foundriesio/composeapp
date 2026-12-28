@@ -9,6 +9,7 @@ import (
 	"github.com/foundriesio/composeapp/internal/progress"
 	"github.com/moby/go-archive"
 	"github.com/opencontainers/go-digest"
+	"log/slog"
 	"os"
 	"path"
 )
@@ -196,9 +197,12 @@ func installImages(ctx context.Context, cfg *Config, app App, opts *InstallOptio
 	}
 	defer cli.Close()
 	report := imageProgressCallback(ctx, opts, app)
-	ctrd, err := connectCtrdIfInstallTarget(ctx, cli)
+	ctrd, reason, err := connectCtrdIfInstallTarget(ctx, cli, cfg.StoreRoot)
 	if err != nil {
 		return err
+	}
+	if reason != "" {
+		slog.Info("installing the app images with docker load", "reason", reason)
 	}
 	if ctrd != nil {
 		defer ctrd.Close()

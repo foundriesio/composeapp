@@ -2,6 +2,7 @@ package e2e_tests
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -463,4 +464,42 @@ services:
 	app.Install(t)
 	defer app.Uninstall(t)
 	app.CheckInstalled(t)
+}
+
+// An app store on another filesystem than dockerd's image store: no layer can be linked from it,
+// so the images are loaded with `docker load` on every daemon.
+func TestInstallFromStoreOnAnotherFilesystem(t *testing.T) {
+	// An image with a layer that no other test has installed: it cannot be installed without its
+	// layer being read from the store.
+	image := f.PublishDerivedImage(t, "ghcr.io/foundriesio/busybox:1.36", 1)
+	app := f.NewApp(t, fmt.Sprintf(`
+services:
+  srvs-01:
+    image: %s
+    command: sh -c "while true; do sleep 60; done"
+`, image))
+	app.Publish(t)
+
+	roots := []string{"--store", t.TempDir(), "--compose", t.TempDir()}
+	run := func(args ...string) []byte { return f.RunCmd(t, append(roots, args...)...) }
+	run("pull", app.PublishedUri)
+	defer run("rm", app.PublishedUri)
+	output := run("install", app.PublishedUri)
+	defer run("uninstall", "--prune=false", app.Name)
+
+	cli, err := compose.GetDockerClient("")
+	f.Check(t, err)
+	defer cli.Close()
+	info, err := compose.GetDockerInfo(context.Background(), cli)
+	f.Check(t, err)
+	if info.Snapshotter() != "" && !strings.Contains(string(output), "are on different filesystems") {
+		t.Fatalf("the install did not say that it uses docker load for a store on another filesystem: %s", output)
+	}
+
+	var res composectl.CheckAndInstallResult
+	f.Check(t, json.Unmarshal(run("check", "--local", "--install", "--format", "json", app.PublishedUri), &res))
+	installed := (*res.InstallCheck)[app.PublishedUri]
+	if installed == nil || len(installed.MissingImages) != 0 || len(installed.BundleErrors) != 0 {
+		t.Fatalf("the app is not installed: %+v", installed)
+	}
 }

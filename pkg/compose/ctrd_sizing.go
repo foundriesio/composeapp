@@ -12,7 +12,7 @@ import (
 // dockerd's containerd has to unpack: in each image, the layer of the first missing snapshot and
 // every layer above it. onCtrd is false when the images are loaded with `docker load` instead.
 func CtrdUnpackSize(ctx context.Context, cfg *Config, apps []App, provider BlobProvider) (size int64, onCtrd bool, err error) {
-	c, err := ctrdIfInstallTarget(ctx, cfg)
+	c, err := ctrdIfInstallTarget(ctx, cfg, cfg.StoreRoot)
 	if err != nil || c == nil {
 		return 0, false, err
 	}

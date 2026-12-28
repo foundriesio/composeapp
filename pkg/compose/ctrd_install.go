@@ -101,7 +101,8 @@ func LockInstall(storeRoot string) (unlock func(), err error) {
 // and with them the blobs and snapshots that only they hold. Call it under the install lock.
 // It does nothing on a daemon whose images are loaded with `docker load`.
 func PruneInstallLeases(ctx context.Context, cfg *Config) error {
-	c, err := ctrdIfInstallTarget(ctx, cfg)
+	// The leases are deleted wherever the store is now: no layer is linked here.
+	c, err := ctrdIfInstallTarget(ctx, cfg, "")
 	if err != nil || c == nil {
 		return err
 	}
@@ -112,37 +113,110 @@ func PruneInstallLeases(ctx context.Context, cfg *Config) error {
 	return nil
 }
 
-// connectCtrdIfInstallTarget returns a client to dockerd's containerd when app images are installed
-// into it directly, or nil when they are loaded with `docker load`: a graphdriver daemon, a daemon
-// older than MinDockerVersionForCtrdInstall or one that is not on a local unix socket.
-func connectCtrdIfInstallTarget(ctx context.Context, cli *dockerclient.Client) (*ctrdClient, error) {
+// connectCtrdIfInstallTarget returns a client to dockerd's containerd when the images of the app
+// store at storeRoot are installed into it directly. Otherwise they are loaded with `docker load`
+// and the client is nil, with the reason when only this process or this store cannot take the
+// direct install; see connectCtrd.
+func connectCtrdIfInstallTarget(ctx context.Context, cli *dockerclient.Client, storeRoot string) (*ctrdClient, string, error) {
 	info, err := GetDockerInfo(ctx, cli)
 	if err != nil {
-		return nil, fmt.Errorf("failed to discover the docker image store: %w", err)
+		return nil, "", fmt.Errorf("failed to discover the docker image store: %w", err)
 	}
-	if !isCtrdInstallTarget(info, cli.DaemonHost()) {
-		return nil, nil
-	}
-	return newCtrdClient(ctx, info)
+	return connectCtrd(ctx, info, cli.DaemonHost(), storeRoot)
 }
 
 // ctrdIfInstallTarget is connectCtrdIfInstallTarget for the operations that worked without dockerd
 // before (the storage check, prune): a dockerd that cannot be reached is treated like a `docker load` one.
-func ctrdIfInstallTarget(ctx context.Context, cfg *Config) (*ctrdClient, error) {
+func ctrdIfInstallTarget(ctx context.Context, cfg *Config, storeRoot string) (*ctrdClient, error) {
 	cli, err := GetDockerClient(cfg.DockerHost)
 	if err != nil {
 		return nil, nil
 	}
 	defer cli.Close()
 	info, err := GetDockerInfo(ctx, cli)
-	if err != nil || !isCtrdInstallTarget(info, cli.DaemonHost()) {
+	if err != nil {
 		return nil, nil
 	}
-	c, err := newCtrdClient(ctx, info)
+	c, _, err := connectCtrd(ctx, info, cli.DaemonHost(), storeRoot)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to dockerd's containerd: %w", err)
 	}
 	return c, nil
+}
+
+// connectCtrd returns a client to the containerd behind dockerd, or nil when app images are
+// loaded with `docker load`. That is a daemon that is no install target: a graphdriver one, one
+// older than MinDockerVersionForCtrdInstall or one that is not on a local unix socket. It is also,
+// with the reason returned, a process that may not write to containerd's socket or to its content
+// store, where the layers are linked, which normally only root may; and, unless storeRoot is
+// empty, an app store on another filesystem than the content store, from which no layer can be
+// linked. Any other failure to reach containerd is an error.
+func connectCtrd(ctx context.Context, info *DockerInfo, dockerHost, storeRoot string) (*ctrdClient, string, error) {
+	if !isCtrdInstallTarget(info, dockerHost) {
+		return nil, "", nil
+	}
+	socket := strings.TrimPrefix(info.Containerd.Address, "unix://")
+	if !writable(socket) {
+		return nil, "no write access to the containerd socket " + socket, nil
+	}
+	c, err := newCtrdClient(ctx, info)
+	if err != nil {
+		return nil, "", err
+	}
+	reason, err := c.linkObstacle(storeRoot)
+	if err != nil || reason != "" {
+		_ = c.Close()
+		return nil, reason, err
+	}
+	return c, "", nil
+}
+
+// linkObstacle returns why the layers of the app store at storeRoot cannot be linked into the
+// content store, or "" when they can. An empty storeRoot is not compared.
+func (c *ctrdClient) linkObstacle(storeRoot string) (string, error) {
+	if !writable(c.contentRoot) {
+		return "no write access to containerd's content store " + c.contentRoot, nil
+	}
+	if storeRoot == "" {
+		return "", nil
+	}
+	store, err := deviceOf(storeRoot)
+	if err != nil {
+		return "", err
+	}
+	// containerd creates the content store at its first write: until then the store is compared
+	// with the directory it will be created in.
+	contentRoot := c.contentRoot
+	content, err := deviceOf(contentRoot)
+	for errors.Is(err, os.ErrNotExist) && contentRoot != filepath.Dir(contentRoot) {
+		contentRoot = filepath.Dir(contentRoot)
+		content, err = deviceOf(contentRoot)
+	}
+	if err != nil {
+		return "", err
+	}
+	if store != content {
+		return fmt.Sprintf("the app store %s and containerd's content store %s are on different filesystems",
+			storeRoot, c.contentRoot), nil
+	}
+	return "", nil
+}
+
+// writable reports whether the process may write to path with its effective credentials. Only a
+// denial counts; any other failure is left to the operation that follows. A variable so that the
+// tests, which run as root, can deny the access.
+var writable = func(path string) bool {
+	return !errors.Is(unix.Faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS), unix.EACCES)
+}
+
+// deviceOf returns the device of the filesystem that holds path; a variable so that tests can put
+// two directories on different ones.
+var deviceOf = func(path string) (uint64, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return 0, fmt.Errorf("failed to stat %s: %w", path, err)
+	}
+	return uint64(st.Dev), nil
 }
 
 func isCtrdInstallTarget(info *DockerInfo, dockerHost string) bool {
@@ -157,8 +231,7 @@ func newCtrdClient(ctx context.Context, info *DockerInfo) (*ctrdClient, error) {
 		containerd.WithDefaultNamespace(info.Containerd.Namespaces.Containers))
 	if err != nil {
 		return nil, fmt.Errorf("dockerd %s uses the containerd image store, but composectl cannot connect"+
-			" to its containerd at %s (the socket is usually writable by root only): %w",
-			info.ServerVersion, info.Containerd.Address, err)
+			" to its containerd at %s: %w", info.ServerVersion, info.Containerd.Address, err)
 	}
 	cc := &ctrdClient{Client: c, snapshotter: info.Snapshotter()}
 	if cc.contentRoot, err = pluginRoot(ctx, c, contentPluginType, "content"); err == nil {
