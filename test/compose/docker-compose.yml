@@ -12,10 +12,12 @@ services:
       - ${REG_DIR}/config.yml:/etc/distribution/config.yml
 
   dockerd:
-    image: composeapp-test-dockerd:29.7.2${DOCKERD_FIO_PATCH:+-fio}
+    image: composeapp-test-dockerd:${DOCKER_VERSION:-29.7.2}-containerd-${CONTAINERD_VERSION:-2.4.1}${DOCKERD_FIO_PATCH:+-fio}
     build:
       context: ${CPS_DIR}/dockerd
       args:
+        DOCKER_VERSION: ${DOCKER_VERSION:-29.7.2}
+        CONTAINERD_VERSION: ${CONTAINERD_VERSION:-2.4.1}
         DOCKERD_FIO_PATCH: ${DOCKERD_FIO_PATCH}
     command: ["dockerd", "-D", "-H", "unix:///var/run/docker/docker.sock",
               "--feature", "containerd-snapshotter=${CONTAINERD_SNAPSHOTTER}"]
@@ -28,7 +30,7 @@ services:
   # Plays the role of the FoundriesFactory CI when tests publish apps: test images are pulled into it
   # and the layer sizes are read from its overlay2 store, whatever image store the dockerd above uses.
   dockerd-publisher:
-    image: composeapp-test-dockerd:29.7.2
+    image: composeapp-test-dockerd:29.7.2-containerd-2.4.1
     build:
       context: ${CPS_DIR}/dockerd
       args:
