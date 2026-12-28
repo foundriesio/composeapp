@@ -124,7 +124,8 @@ func pullApps(cmd *cobra.Command, args []string, opts *pullOptions, watermark ui
 			}
 			DieNotNilWithCode(fmt.Errorf("not enough storage available"), exitCodeInsufficientSpace)
 		}
-		cr.print()
+		fmt.Printf("%d blobs to pull; total download size: %s, total store size: %s\n", len(cr.MissingBlobs),
+			compose.FormatBytesInt64(cr.TotalPullSize), compose.FormatBytesInt64(cr.TotalStoreSize))
 		fmt.Println("Pulling app blobs, starting at " + time.Now().UTC().Format("15:04:05 02 Jan 2006") + "...")
 
 		err := compose.FetchBlobs(cmd.Context(), config, cr.MissingBlobs,

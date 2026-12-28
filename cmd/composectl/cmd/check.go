@@ -105,8 +105,10 @@ func checkAppsCmd(cmd *cobra.Command, args []string, opts *checkOptions, waterma
 	if len(*opts.SrcStorePath) == 0 && *opts.Locally {
 		opts.SrcStorePath = &config.StoreRoot
 	}
-	cr, ui, _, err := checkApps(cmd.Context(), args, blobProvider,
+	cr, _, apps, err := checkApps(cmd.Context(), args, blobProvider,
 		watermark, watermarkInBytes, *opts.SrcStorePath, quietCheck, opts.Quick)
+	DieNotNil(err, "failed to check apps status")
+	ui, err := addRuntimeSize(cmd.Context(), cr, apps, blobProvider, watermark, watermarkInBytes)
 	DieNotNil(err, "failed to check apps status")
 
 	var ir InstallCheckResult
@@ -195,16 +197,7 @@ func checkApps(ctx context.Context,
 			fmt.Println()
 		}
 	}
-	// On a daemon whose images are installed into containerd, the layers to unpack are those without
-	// a snapshot, whether their blobs are in the store or not.
-	unpackSize, onCtrd, err := compose.CtrdUnpackSize(ctx, config, status.Apps, srcBlobProvider)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to size the install into dockerd's containerd: %w", err)
-	}
-	checkResult := &CheckAppResult{
-		MissingBlobs:     status.MissingBlobs,
-		TotalRuntimeSize: unpackSize,
-	}
+	checkResult := &CheckAppResult{MissingBlobs: status.MissingBlobs}
 	for _, bi := range status.MissingBlobs {
 		if bi.State == compose.BlobFetching {
 			checkResult.TotalPullSize += bi.Descriptor.Size - bi.BytesFetched
@@ -213,16 +206,31 @@ func checkApps(ctx context.Context,
 			checkResult.TotalPullSize += bi.Descriptor.Size
 			checkResult.TotalStoreSize += bi.StoreSize
 		}
-		if !onCtrd || bi.Type != compose.BlobTypeImageLayer {
-			checkResult.TotalRuntimeSize += bi.RuntimeSize
-		}
 	}
-	ui, err := compose.GetUsageInfo(config.StoreRoot,
-		checkResult.TotalStoreSize+checkResult.TotalRuntimeSize, watermark, watermarkInBytes)
+	ui, err := compose.GetUsageInfo(config.StoreRoot, checkResult.TotalStoreSize, watermark, watermarkInBytes)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return checkResult, ui, status.Apps, nil
+}
+
+// addRuntimeSize adds to a check result what installing the apps takes on top of the store, and
+// returns the usage of the store's filesystem with both counted.
+func addRuntimeSize(ctx context.Context, cr *CheckAppResult, apps []compose.App, srcBlobProvider compose.BlobProvider,
+	watermark uint64, watermarkInBytes bool) (*compose.UsageInfo, error) {
+	// On a daemon whose images are installed into containerd, the layers to unpack are those without
+	// a snapshot, whether their blobs are in the store or not.
+	unpackSize, onCtrd, err := compose.CtrdUnpackSize(ctx, config, apps, srcBlobProvider)
+	if err != nil {
+		return nil, fmt.Errorf("failed to size the install into dockerd's containerd: %w", err)
+	}
+	cr.TotalRuntimeSize = unpackSize
+	for _, bi := range cr.MissingBlobs {
+		if !onCtrd || bi.Type != compose.BlobTypeImageLayer {
+			cr.TotalRuntimeSize += bi.RuntimeSize
+		}
+	}
+	return compose.GetUsageInfo(config.StoreRoot, cr.TotalStoreSize+cr.TotalRuntimeSize, watermark, watermarkInBytes)
 }
 
 func (cr *CheckAppResult) print() {
