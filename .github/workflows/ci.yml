@@ -31,10 +31,18 @@ jobs:
       matrix:
         dockerd: [stock, fio]
         containerd-snapshotter: [false, true]
+        include:
+          # The oldest Docker whose images are installed straight into containerd, with its own containerd
+          - dockerd: stock-29.1.3
+            containerd-snapshotter: true
+            docker-version: 29.1.3
+            containerd-version: stock
     runs-on: ubuntu-latest
     env:
       CONTAINERD_SNAPSHOTTER: ${{ matrix.containerd-snapshotter }}
       DOCKERD_FIO_PATCH: ${{ matrix.dockerd == 'fio' && '1' || '' }}
+      DOCKER_VERSION: ${{ matrix.docker-version }}
+      CONTAINERD_VERSION: ${{ matrix.containerd-version }}
     steps:
       - uses: actions/checkout@v3
       - name: build
