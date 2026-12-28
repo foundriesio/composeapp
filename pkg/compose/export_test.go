@@ -16,7 +16,6 @@ var UnpackPollInterval = &unpackPollInterval
 
 var (
 	ConnectCtrdIfInstallTarget = connectCtrdIfInstallTarget
-	InstallImagesCtrd          = installImagesCtrd
 	UncompressedSize           = uncompressedSize
 )
 
@@ -60,4 +59,9 @@ func LayerDescriptorsOf(ctx context.Context, app App, provider BlobProvider) ([]
 		out = append(out, img.layers)
 	}
 	return out, nil
+}
+
+// InstallImagesCtrd installs with the storage check of an Install that sets no watermark.
+func InstallImagesCtrd(ctx context.Context, c *ctrdClient, app App, cfg *Config, report ProgressCallbackFn) error {
+	return installImagesCtrd(ctx, c, app, cfg, report, &InstallOptions{watermark: 100})
 }

@@ -431,10 +431,6 @@ func CheckAppsRunningStatus(
 }
 
 func GetInstalledImages(ctx context.Context, cfg *Config) (*InstalledImagesInfo, error) {
-	// Image ID to image summary map (Image ID is the docker's internal ID for the image, not the digest URI of the image)
-	installedImages := map[string]image.Summary{}
-	// Image refs (both digest and tag) to image ID map
-	installedImageRefs := map[string]string{}
 	cli, err := GetDockerClient(cfg.DockerHost)
 	if err != nil {
 		return nil, err
@@ -444,6 +440,14 @@ func GetInstalledImages(ctx context.Context, cfg *Config) (*InstalledImagesInfo,
 	if err != nil {
 		return nil, err
 	}
+	return newInstalledImagesInfo(images), nil
+}
+
+func newInstalledImagesInfo(images []image.Summary) *InstalledImagesInfo {
+	// Image ID to image summary map (Image ID is the docker's internal ID for the image, not the digest URI of the image)
+	installedImages := map[string]image.Summary{}
+	// Image refs (both digest and tag) to image ID map
+	installedImageRefs := map[string]string{}
 	for _, imageSummary := range images {
 		installedImages[imageSummary.ID] = imageSummary
 		for _, d := range imageSummary.RepoDigests {
@@ -456,7 +460,7 @@ func GetInstalledImages(ctx context.Context, cfg *Config) (*InstalledImagesInfo,
 	return &InstalledImagesInfo{
 		InstalledImages:    installedImages,
 		InstalledImageRefs: installedImageRefs,
-	}, nil
+	}
 }
 
 func GetAppServicesStatus(ctx context.Context, cfg *Config) (Services, error) {
@@ -502,33 +506,39 @@ func (s Services) find(imageNode *TreeNode) (foundService *Service) {
 }
 
 func checkImageInstallation(installedImages *InstalledImagesInfo, uri string) (bool, error) {
-	if _, ok := installedImages.InstalledImageRefs[uri]; ok {
-		return true, nil
+	_, found, err := installedImageID(installedImages, uri)
+	return found, err
+}
+
+// installedImageID returns the ID of the installed image that the URI refers to, if there is one.
+func installedImageID(installedImages *InstalledImagesInfo, uri string) (string, bool, error) {
+	if id, ok := installedImages.InstalledImageRefs[uri]; ok {
+		return id, true, nil
 	}
 	ref, err := reference.Parse(uri)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 
 	// Check if image with "short hash" tag is installed (if dockerd is not patched)
 	taggedUri := ref.Locator + ":" + (ref.Digest().Encoded())[:7]
-	if _, ok := installedImages.InstalledImageRefs[taggedUri]; ok {
-		return true, nil
+	if id, ok := installedImages.InstalledImageRefs[taggedUri]; ok {
+		return id, true, nil
 	}
 
 	// Check familiar name for both, the digest and tag references/URIs
 	for _, u := range []string{uri, taggedUri} {
 		anyRef, err := distref.ParseAnyReference(u)
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
 		familiarRef := distref.FamiliarString(anyRef)
-		if _, ok := installedImages.InstalledImageRefs[familiarRef]; ok {
-			return true, nil
+		if id, ok := installedImages.InstalledImageRefs[familiarRef]; ok {
+			return id, true, nil
 		}
 	}
 
-	return false, nil
+	return "", false, nil
 }
 
 func checkNodeBlob(ctx context.Context, cfg *Config, app App, node *TreeNode, bp BlobProvider, quick bool) (*BlobInfo, error) {

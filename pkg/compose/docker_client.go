@@ -19,6 +19,7 @@ type (
 		ServerVersion string
 		Driver        string
 		DriverStatus  [][2]string
+		DockerRootDir string
 		Containerd    *ContainerdInfo
 	}
 	ContainerdInfo struct {

@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"github.com/containerd/platforms"
+	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
 	"github.com/foundriesio/composeapp/internal/progress"
 	"github.com/moby/go-archive"
+	"github.com/opencontainers/go-digest"
 	"os"
 	"path"
 )
@@ -30,9 +32,18 @@ type (
 	InstallOptions struct {
 		ProgressReporter progress.Reporter[InstallProgress]
 		LoadedImages     map[string]struct{}
+		// How much of the image store's filesystem the images may fill; see GetUsageInfo.
+		watermark        uint64
+		watermarkInBytes bool
 	}
 
 	InstallOption func(*InstallOptions)
+
+	// InsufficientSpaceError is returned by Install when the image store lacks room for the images
+	// of the app.
+	InsufficientSpaceError struct {
+		Usage *UsageInfo
+	}
 )
 
 const (
@@ -53,11 +64,26 @@ func WithLoadedImages(li map[string]struct{}) InstallOption {
 	}
 }
 
+// WithStorageWatermark limits how much of the image store's filesystem an install may fill: a
+// percentage of its size or, with inBytes, the free space to keep. Without it the images only have
+// to fit in the free space.
+func WithStorageWatermark(watermark uint64, inBytes bool) InstallOption {
+	return func(o *InstallOptions) {
+		o.watermark = watermark
+		o.watermarkInBytes = inBytes
+	}
+}
+
+func (e *InsufficientSpaceError) Error() string {
+	return fmt.Sprintf("not enough storage available at %s: required %s, available %s",
+		e.Usage.Path, FormatBytesUint64(e.Usage.Required), FormatBytesUint64(e.Usage.Available))
+}
+
 func Install(ctx context.Context,
 	cfg *Config,
 	appURI string,
 	options ...InstallOption) error {
-	opts := InstallOptions{}
+	opts := InstallOptions{watermark: 100}
 	for _, o := range options {
 		o(&opts)
 	}
@@ -161,7 +187,8 @@ func isProgressSample(p, last *LoadImageProgress) bool {
 }
 
 // installImages puts the app images into dockerd: straight into its containerd on a daemon that
-// uses the containerd image store, with `docker load` otherwise.
+// uses the containerd image store, with `docker load` otherwise. It first checks that the image
+// store has room for them.
 func installImages(ctx context.Context, cfg *Config, app App, opts *InstallOptions) error {
 	cli, err := GetDockerClient(cfg.DockerHost)
 	if err != nil {
@@ -175,9 +202,96 @@ func installImages(ctx context.Context, cfg *Config, app App, opts *InstallOptio
 	}
 	if ctrd != nil {
 		defer ctrd.Close()
-		return installImagesCtrd(ctx, ctrd, app, cfg, report)
+		return installImagesCtrd(ctx, ctrd, app, cfg, report, opts)
+	}
+	if err := checkDockerLoadSpace(ctx, cfg, cli, app, opts); err != nil {
+		return err
 	}
 	return loadImagesWithDocker(ctx, cli, app, cfg.GetBlobsRoot(), report)
+}
+
+// checkDockerLoadSpace checks that dockerd's root directory has room for what `docker load` adds.
+// With the containerd image store the images are in containerd's directory, which only root can
+// look up; it is taken to be on the filesystem of dockerd's root. A daemon on another machine is
+// not checked.
+func checkDockerLoadSpace(ctx context.Context, cfg *Config, cli *client.Client, app App, opts *InstallOptions) error {
+	if !isLocalDockerHost(cli.DaemonHost()) {
+		return nil
+	}
+	info, err := GetDockerInfo(ctx, cli)
+	if err != nil {
+		return fmt.Errorf("failed to discover the docker image store: %w", err)
+	}
+	ctrdStore := info.Snapshotter() != ""
+	// On the containerd image store the manifests tell whether dockerd holds the compressed layers
+	// of an image it has.
+	images, err := cli.ImageList(ctx, image.ListOptions{All: true, Manifests: ctrdStore})
+	if err != nil {
+		return fmt.Errorf("failed to list the installed images: %w", err)
+	}
+	return checkImageStoreSpace(info.DockerRootDir, dockerLoadSize(app, cfg, newInstalledImagesInfo(images), ctrdStore), opts)
+}
+
+// dockerLoadSize returns what `docker load` adds to dockerd's storage for the images of the app:
+// the unpacked layers of the images dockerd does not have and, on the containerd image store, the
+// compressed layers, which it keeps too. There it adds the compressed layers also to an image that
+// dockerd has without them, as one installed straight into containerd is. A layer is unpacked once
+// per chain of layers below it and kept compressed once. A layer that an image dockerd has shares
+// is counted as well.
+func dockerLoadSize(app App, cfg *Config, installed *InstalledImagesInfo, ctrdStore bool) int64 {
+	var size int64
+	unpacked, compressed := map[string]bool{}, map[digest.Digest]bool{}
+	for _, root := range app.GetComposeRoot().Children {
+		id, found, err := installedImageID(installed, root.Ref())
+		found = found && err == nil
+		addCompressed := ctrdStore && (!found || !hasCompressedLayers(installed.InstalledImages[id]))
+		if found && !addCompressed {
+			continue
+		}
+		chain := ""
+		for _, layer := range treeLayersOf(root) {
+			chain += layer.Digest.String()
+			if !found && !unpacked[chain] {
+				unpacked[chain] = true
+				size += app.GetBlobRuntimeSize(&layer, cfg.Platform.Architecture, cfg.BlockSize)
+			}
+			if addCompressed && !compressed[layer.Digest] {
+				compressed[layer.Digest] = true
+				size += AlignToBlockSize(layer.Size, cfg.BlockSize)
+			}
+		}
+	}
+	return size
+}
+
+// hasCompressedLayers reports whether dockerd holds the compressed layers of an image it has. A
+// daemon that does not tell is taken to hold them.
+func hasCompressedLayers(summary image.Summary) bool {
+	if len(summary.Manifests) == 0 {
+		return true
+	}
+	for _, m := range summary.Manifests {
+		if m.Kind == image.ManifestKindImage && m.Available {
+			return true
+		}
+	}
+	return false
+}
+
+// checkImageStoreSpace fails with an InsufficientSpaceError when the filesystem of path cannot
+// take the required bytes within the watermark of the install.
+func checkImageStoreSpace(path string, required int64, opts *InstallOptions) error {
+	if required == 0 {
+		return nil
+	}
+	usage, err := GetUsageInfo(path, required, opts.watermark, opts.watermarkInBytes)
+	if err != nil {
+		return fmt.Errorf("failed to get the storage usage of %s: %w", path, err)
+	}
+	if usage.Required > usage.Available {
+		return &InsufficientSpaceError{Usage: usage}
+	}
+	return nil
 }
 
 // loadImagesWithDocker tries first to load the images with reading blobs directly from the store

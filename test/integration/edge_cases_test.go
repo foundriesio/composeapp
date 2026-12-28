@@ -3,6 +3,7 @@ package e2e_tests
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	composectl "github.com/foundriesio/composeapp/cmd/composectl/cmd"
 	"github.com/foundriesio/composeapp/pkg/compose"
@@ -11,6 +12,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"os"
+	"os/exec"
 	"path"
 	"strings"
 	"testing"
@@ -430,4 +432,35 @@ func TestRunningAppIsNotUninstalledOrRemoved(t *testing.T) {
 			t.Fatalf("app %s is uninstalled: %v", app.Name, err)
 		}
 	}
+}
+
+func TestInstallRefusedWithoutSpace(t *testing.T) {
+	// An image with a layer that no other test has installed, so that there is something to add.
+	image := f.PublishDerivedImage(t, "ghcr.io/foundriesio/busybox:1.36", 1)
+	app := f.NewApp(t, fmt.Sprintf(`
+services:
+  srvs-01:
+    image: %s
+    command: sh -c "while true; do sleep 60; done"
+`, image))
+	app.Publish(t)
+
+	app.Pull(t)
+	defer app.Remove(t)
+
+	// More free space is reserved than the image store's filesystem has.
+	c := exec.Command(os.Getenv("COMPOSECTL_EXE"), "install", app.PublishedUri, "--reserved-storage", "1000000GiB")
+	c.Dir = app.Dir
+	output, err := c.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 100 || !strings.Contains(string(output), "not enough storage available") {
+		t.Fatalf("expected the install to be refused with exit code 100, got %v: %s", err, output)
+	}
+	if checkRes := app.GetInstallCheckRes(t); len(checkRes.MissingImages) == 0 {
+		t.Fatal("the refused install must not load the app images")
+	}
+
+	app.Install(t)
+	defer app.Uninstall(t)
+	app.CheckInstalled(t)
 }

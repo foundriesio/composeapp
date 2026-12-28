@@ -189,16 +189,18 @@ func pluginRoot(ctx context.Context, c *containerd.Client, pluginType, id string
 	return resp.Plugins[0].Exports["root"], nil
 }
 
-// installImagesCtrd installs the images of one app into dockerd's containerd. Under a lease it links
+// installImagesCtrd installs the images of one app into dockerd's containerd, after checking that
+// the snapshotter's filesystem has room for the layers to unpack. Under a lease it links
 // the layers that have no snapshot yet, unpacks every image with each layer synced before its
 // snapshot is committed, syncs the snapshotter's filesystem, and only then creates the image
 // records: a record never points at a snapshot that a power cut can still lose. An interrupted
 // install of the same app left its lease behind; its committed snapshots are intact, so the
 // install drops the unfinished one and goes on under that lease, skipping the committed ones.
 // Deleting the lease at the end lets containerd's GC drop the compressed layers.
-func installImagesCtrd(ctx context.Context, c *ctrdClient, app App, cfg *Config, report ProgressCallbackFn) error {
+func installImagesCtrd(ctx context.Context, c *ctrdClient, app App, cfg *Config, report ProgressCallbackFn, opts *InstallOptions) error {
 	blobsRoot := cfg.GetBlobsRoot()
-	imgs, err := ctrdImagesOf(ctx, app, NewStoreBlobProvider(blobsRoot))
+	provider := NewStoreBlobProvider(blobsRoot)
+	imgs, err := ctrdImagesOf(ctx, app, provider)
 	if err != nil {
 		return fmt.Errorf("failed to read the app images from the store: %w", err)
 	}
@@ -212,8 +214,20 @@ func installImagesCtrd(ctx context.Context, c *ctrdClient, app App, cfg *Config,
 		if err := c.removeActiveSnapshots(ctx, lease); err != nil {
 			return fmt.Errorf("failed to drop the unfinished snapshots of the interrupted install: %w", err)
 		}
-	} else if _, err := ls.Create(ctx, installLeaseOpts(lease.ID, c.syncFs)...); err != nil {
-		return fmt.Errorf("failed to create the install lease: %w", err)
+	}
+	// Checked only now: what an interrupted install left unfinished is gone, and its space is free.
+	size, err := unpackSize(ctx, cfg, []App{app}, provider, c.firstMissingSnapshot)
+	if err != nil {
+		return err
+	}
+	if err := checkImageStoreSpace(c.snapshotterRoot, size, opts); err != nil {
+		return err
+	}
+	// Created only now: a refused install leaves no lease behind.
+	if !resumed {
+		if _, err := ls.Create(ctx, installLeaseOpts(lease.ID, c.syncFs)...); err != nil {
+			return fmt.Errorf("failed to create the install lease: %w", err)
+		}
 	}
 	lctx := leases.WithLease(ctx, lease.ID)
 	platform := platforms.OnlyStrict(cfg.Platform)
@@ -253,10 +267,12 @@ func installLeaseOpts(id string, syncFs bool) []leases.Opt {
 
 // removeActiveSnapshots removes the snapshots the lease holds that were never committed: the
 // extraction the interrupted install was in the middle of, whose space the resumed extraction
-// needs. The record goes at once and the GC that the removal triggers frees the directory; a
-// directory that a power cut never wrote is simply not there to remove. Committed snapshots stay.
+// needs. The record goes at once and a collection frees the directory, which is always waited
+// for: the storage check that follows counts on that space. A directory that a power cut never wrote is
+// simply not there to remove. Committed snapshots stay.
 func (c *ctrdClient) removeActiveSnapshots(ctx context.Context, lease leases.Lease) error {
-	rs, err := c.LeasesService().ListResources(ctx, lease)
+	ls := c.LeasesService()
+	rs, err := ls.ListResources(ctx, lease)
 	if err != nil {
 		return fmt.Errorf("failed to list the resources of lease %s: %w", lease.ID, err)
 	}
@@ -275,6 +291,15 @@ func (c *ctrdClient) removeActiveSnapshots(ctx context.Context, lease leases.Lea
 		if err := sn.Remove(ctx, r.ID); err != nil && !errdefs.IsNotFound(err) {
 			return fmt.Errorf("failed to remove snapshot %s: %w", r.ID, err)
 		}
+	}
+	// Deleting a lease synchronously returns after a collection; this one holds nothing. It is done
+	// even when nothing was removed: an earlier attempt may have stopped between the two.
+	gc, err := ls.Create(ctx, leases.WithRandomID(), leases.WithExpiration(time.Hour))
+	if err != nil {
+		return fmt.Errorf("failed to create a lease to collect the removed snapshots: %w", err)
+	}
+	if err := ls.Delete(ctx, gc, leases.SynchronousDelete); err != nil {
+		return fmt.Errorf("failed to collect the removed snapshots: %w", err)
 	}
 	return nil
 }

@@ -92,6 +92,9 @@ func GetFsStat(path string) (StatFS, error) {
 }
 
 func AlignToBlockSize(value int64, blockSize int64) (aligned int64) {
+	if blockSize <= 0 {
+		return value
+	}
 	r := value % blockSize
 	if r > 0 {
 		aligned = value + (blockSize - r)

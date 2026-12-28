@@ -257,6 +257,35 @@ func TestCtrdInstall(t *testing.T) {
 	r.checkNotInstalled(app)
 }
 
+// TestCtrdInstallRefusedLeavesNoLease: an install that is refused for lack of space leaves no
+// install lease behind.
+func TestCtrdInstallRefusedLeavesNoLease(t *testing.T) {
+	r := newCtrdRig(t)
+	// An image with a layer that no other test has installed, so that there is something to add.
+	image := f.PublishDerivedImage(t, "ghcr.io/foundriesio/busybox:1.36", 1)
+	app := f.NewApp(t, fmt.Sprintf(`
+services:
+  srvs-01:
+    image: %s
+    command: sh -c "while true; do sleep 60; done"
+`, image))
+	app.Publish(t)
+	app.Pull(t)
+	defer app.Remove(t)
+
+	// More free space is reserved than the image store's filesystem has.
+	c := exec.Command(os.Getenv("COMPOSECTL_EXE"), "install", app.PublishedUri, "--reserved-storage", "1000000GiB")
+	c.Dir = app.Dir
+	output, err := c.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 100 {
+		t.Fatalf("expected the install to be refused with exit code 100, got %v: %s", err, output)
+	}
+	if leftovers := r.installLeases(); len(leftovers) != 0 {
+		t.Errorf("install leases left after the refused install: %+v", leftovers)
+	}
+}
+
 // TestCtrdInstallSharedLayers: an update whose image is built on top of the installed version's image
 // keeps the base snapshots and adds the new one.
 func TestCtrdInstallSharedLayers(t *testing.T) {
