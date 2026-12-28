@@ -83,10 +83,10 @@ func TestIsCtrdInstallTarget(t *testing.T) {
 		}
 	}
 	const local = "unix:///var/run/docker.sock"
-	if !isCtrdInstallTarget(ctrdStore("29.5.2"), local) {
+	if !isCtrdInstallTarget(ctrdStore("29.1.3"), local) {
 		t.Fatal("the containerd image store on the minimum version over a unix socket must qualify")
 	}
-	if isCtrdInstallTarget(ctrdStore("29.5.1"), local) {
+	if isCtrdInstallTarget(ctrdStore("29.1.2"), local) {
 		t.Fatal("a dockerd older than the minimum must not qualify")
 	}
 	if isCtrdInstallTarget(ctrdStore("29.7.2"), "tcp://10.0.0.1:2375") {

@@ -11,9 +11,10 @@ pruned from dockerd is reinstalled from it without network.
 
 The containerd route is taken when dockerd uses the containerd image store, reports
 a containerd address, is reached on a local socket (`unix://` or `npipe://`) and is
-Docker 29.5.2 or newer, the oldest version whose `docker image ls` lists images
-whose layers are not in containerd. Otherwise install uses `docker load`. If
-containerd cannot be reached on such a daemon, install fails instead of falling back.
+Docker 29.1.3 or newer. An older one does not describe an image whose layers are
+not in containerd: 29.0.0 inspects it without its architecture, 28.5.2 lists it
+without digests. Otherwise install uses `docker load`. If containerd cannot be
+reached on such a daemon, install fails instead of falling back.
 
 ## Install
 
