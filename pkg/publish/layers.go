@@ -1,6 +1,4 @@
-//go:build publish
-
-package compose
+package publish
 
 import (
 	"context"

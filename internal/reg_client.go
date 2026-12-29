@@ -1,5 +1,3 @@
-//go:build publish
-
 package internal
 
 import (
