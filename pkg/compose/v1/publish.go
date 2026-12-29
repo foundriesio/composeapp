@@ -76,7 +76,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 	fmt.Println("= Pinning service images...")
 	svcs, ok := config["services"]
 	if !ok {
-		return errors.New("Unable to find 'services' section of composetypes file")
+		return errors.New("unable to find 'services' section of composetypes file")
 	}
 	images, err := compose.NewImageReader(outputDir)
 	if err != nil {
@@ -116,7 +116,7 @@ func DoPublish(ctx context.Context, appName string, file, target, digestFile str
 		fmt.Println("= Getting app layers metadata...")
 		appLayersMetaBytes, err = compose.GetAppLayersMeta(layersMetaFile, appLayers)
 		if err != nil {
-			return fmt.Errorf("= Failed to get app layers metadata: %s\n", err.Error())
+			return fmt.Errorf("failed to get app layers metadata: %s", err.Error())
 		}
 	}
 
@@ -145,7 +145,7 @@ func iterateServices(services map[string]interface{}, proj *types.Project, fn ty
 				fmt.Println("Hacking around https://github.com/compose-spec/compose-go/issues/91")
 				return nil
 			}
-			return fmt.Errorf("Service(%s) has invalid format", s.Name)
+			return fmt.Errorf("service(%s) has invalid format", s.Name)
 		}
 		return fn(s)
 	})
@@ -218,7 +218,7 @@ func createAndPublishApp(ctx context.Context,
 	desc.MediaType = AppLayerMediaType
 	fmt.Println("  |-> app blob: ", desc.Digest.String())
 
-	if os.Getenv("APP_BUNDLE_INDEX_OFF") != "1" && appContentHashes != nil && len(appContentHashes) > 0 {
+	if os.Getenv("APP_BUNDLE_INDEX_OFF") != "1" && len(appContentHashes) > 0 {
 		if d, err := publishAppBundleIndexBlob(ctx, blobStore, appContentHashes); err == nil {
 			desc.Annotations = map[string]string{
 				AnnotationKeyAppBundleIndexDigest: d.Digest.String(),
@@ -341,16 +341,16 @@ func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string,
 			composeFound = true
 			hdr.Size = int64(len(composeContent))
 			if err := tw.WriteHeader(hdr); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add docker-compose.yml header archive: %s", err)
+				return nil, nil, fmt.Errorf("unable to add docker-compose.yml header archive: %s", err)
 			}
 			if _, err := tw.Write(composeContent); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add docker-compose.yml to archive: %s", err)
+				return nil, nil, fmt.Errorf("unable to add docker-compose.yml to archive: %s", err)
 			}
 			h := sha256.Sum256(composeContent)
 			appContentHashes[hdr.Name] = "sha256:" + hex.EncodeToString(h[:])
 		} else {
 			if err := tw.WriteHeader(hdr); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add %s header archive: %s", hdr.Name, err)
+				return nil, nil, fmt.Errorf("unable to add %s header archive: %s", hdr.Name, err)
 			}
 			var r io.Reader = tr
 			var h hash.Hash
@@ -363,7 +363,7 @@ func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string,
 				r = io.TeeReader(tr, h)
 			}
 			if _, err := io.Copy(tw, r); err != nil {
-				return nil, nil, fmt.Errorf("Unable to add %s archive: %s", hdr.Name, err)
+				return nil, nil, fmt.Errorf("unable to add %s archive: %s", hdr.Name, err)
 			}
 			if h != nil {
 				appContentHashes[hdr.Name] = "sha256:" + hex.EncodeToString(h.Sum(nil))
@@ -372,7 +372,7 @@ func createTgz(composeContent []byte, appDir string) ([]byte, map[string]string,
 	}
 
 	if !composeFound {
-		return nil, nil, errors.New("A .composeappignores rule is discarding docker-compose.yml")
+		return nil, nil, errors.New("a .composeappignores rule is discarding docker-compose.yml")
 	}
 
 	tw.Close()
@@ -405,7 +405,7 @@ func pinServiceImages(ctx context.Context,
 
 		image := s.Image
 		if len(image) == 0 {
-			return fmt.Errorf("Service(%s) missing 'image' attribute", name)
+			return fmt.Errorf("service(%s) missing 'image' attribute", name)
 		}
 		if s.Build != nil {
 			fmt.Printf("Removing service(%s) 'build' stanza\n", name)
@@ -432,7 +432,7 @@ func pinServiceImages(ctx context.Context,
 				}
 				desc, err := repo.Tags(ctx).Get(ctx, v.Tag())
 				if err != nil {
-					return fmt.Errorf("Unable to find image reference(%s): %s", image, err)
+					return fmt.Errorf("unable to find image reference(%s): %s", image, err)
 				}
 				digest = desc.Digest
 			}
@@ -441,13 +441,13 @@ func pinServiceImages(ctx context.Context,
 		default:
 			var ok bool
 			if digest, ok = pinnedImages[named.Name()]; !ok {
-				return fmt.Errorf("Invalid reference type for %s: %T. Images must be pinned to a `:<tag>` or `@sha256:<hash>`", named, named)
+				return fmt.Errorf("invalid reference type for %s: %T. Images must be pinned to a `:<tag>` or `@sha256:<hash>`", named, named)
 			}
 		}
 
 		man, local, err := images.Manifest(ctx, named, digest)
 		if err != nil {
-			return fmt.Errorf("Unable to find image manifest(%s): %s", image, err)
+			return fmt.Errorf("unable to find image manifest(%s): %s", image, err)
 		}
 
 		// TODO - we should find the intersection of platforms so
@@ -469,7 +469,7 @@ func pinServiceImages(ctx context.Context,
 		case *schema2.DeserializedManifest, *ocischema.DeserializedManifest:
 			break
 		default:
-			return fmt.Errorf("Unexpected manifest: %v", mani)
+			return fmt.Errorf("unexpected manifest: %v", mani)
 		}
 
 		fmt.Println("\n  |-> ", pinned)

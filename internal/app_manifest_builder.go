@@ -101,6 +101,9 @@ func (mb *ManifestBuilder) SetLayerMetaManifests(manifests []distribution.Descri
 
 func fromStruct(m AppManifest) (*ocischema.DeserializedManifest, error) {
 	canonical, err := json.MarshalIndent(&m, "", "   ")
+	if err != nil {
+		return nil, err
+	}
 
 	dm := ocischema.DeserializedManifest{}
 	err = dm.UnmarshalJSON(canonical)
