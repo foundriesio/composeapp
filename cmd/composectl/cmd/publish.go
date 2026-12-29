@@ -10,7 +10,7 @@ import (
 
 	"github.com/distribution/reference"
 	"github.com/foundriesio/composeapp/pkg/compose"
-	v1 "github.com/foundriesio/composeapp/pkg/compose/v1"
+	"github.com/foundriesio/composeapp/pkg/publish"
 	"github.com/opencontainers/go-digest"
 	"github.com/spf13/cobra"
 )
@@ -100,6 +100,6 @@ func publishApp(cmd *cobra.Command, appRef *compose.AppRef, archList []string, o
 		}
 	}
 
-	DieNotNil(v1.DoPublish(cmd.Context(), appRef.Name, opts.ComposeFile, appRef.String(), opts.DigestFile,
+	DieNotNil(publish.DoPublish(cmd.Context(), appRef.Name, opts.ComposeFile, appRef.String(), opts.DigestFile,
 		opts.DryRun, archList, pinnedImages, opts.LayersMetaFile, opts.CreateAppLayersManifest, opts.OutputDir))
 }
