@@ -688,3 +688,54 @@ func TestCtrdCheckSizesImageWithMissingConfig(t *testing.T) {
 			res.FetchCheck.TotalRuntimeSize, unpacked)
 	}
 }
+
+// A user who reaches dockerd but not its containerd can pull an app; the check, which reports the
+// size of the install, still needs containerd.
+func TestCtrdPullWithoutCtrdAccess(t *testing.T) {
+	newCtrdRig(t)
+	app := f.NewApp(t, ctrdTestApp)
+	app.Publish(t)
+
+	// The user is in the group of dockerd's socket, as a member of the docker group is.
+	sockInfo, err := os.Stat(strings.TrimPrefix(os.Getenv("DOCKER_HOST"), "unix://"))
+	f.Check(t, err)
+	const nobody = 65534
+	user := &syscall.Credential{Uid: nobody, Gid: nobody, Groups: []uint32{sockInfo.Sys().(*syscall.Stat_t).Gid}}
+	// Not t.TempDir(): only root can enter its parent.
+	home, err := os.MkdirTemp("", "nobody")
+	f.Check(t, err)
+	t.Cleanup(func() { f.Check(t, os.RemoveAll(home)) })
+	f.Check(t, os.Chown(home, nobody, nobody))
+	store := filepath.Join(home, "store")
+	run := func(args ...string) (string, string, error) {
+		c := exec.Command(os.Getenv("COMPOSECTL_EXE"),
+			append([]string{"--store", store, "--compose", filepath.Join(home, "compose")}, args...)...)
+		c.Env = append(os.Environ(), "HOME="+home)
+		c.SysProcAttr = &syscall.SysProcAttr{Credential: user}
+		var stdout, stderr strings.Builder
+		c.Stdout, c.Stderr = &stdout, &stderr
+		err := c.Run()
+		return stdout.String(), stderr.String(), err
+	}
+
+	stdout, stderr, err := run("pull", app.PublishedUri)
+	f.Checkf(t, err, "pull without access to containerd failed: %s%s", stdout, stderr)
+	// On stdout: the stderr of a pull that lacks space is parsed.
+	if !strings.Contains(stdout, "No access to dockerd's containerd") {
+		t.Fatalf("pull does not say how it sized the install: %s%s", stdout, stderr)
+	}
+	_, stderr, err = run("check", "--local", app.PublishedUri)
+	if err == nil || !strings.Contains(stderr, "failed to size the install") {
+		t.Fatalf("check sized the install without access to containerd: %v: %s", err, stderr)
+	}
+	// With access to containerd, the check finds the whole app in the store of the user.
+	out := f.RunCmd(t, "--store", store, "check", app.PublishedUri, "--local", "--format", "json")
+	var res composectl.CheckAndInstallResult
+	f.Checkf(t, json.Unmarshal(out, &res), "check printed no JSON: %s", out)
+	if len(res.FetchCheck.MissingBlobs) != 0 {
+		t.Fatalf("the pull left blobs out of the store: %+v", res.FetchCheck.MissingBlobs)
+	}
+	// The user can still pull after root used the store.
+	stdout, stderr, err = run("pull", app.PublishedUri)
+	f.Checkf(t, err, "pull after root used the store failed: %s%s", stdout, stderr)
+}
