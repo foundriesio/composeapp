@@ -112,7 +112,7 @@ func pullApps(cmd *cobra.Command, args []string, opts *pullOptions, watermark ui
 	DieNotNil(err)
 
 	cr, ui, apps, err := checkApps(cmd.Context(), args, srcBlobProvider, watermark, watermarkInBytes,
-		opts.SrcStorePath, false, opts.Quick)
+		opts.SrcStorePath, false, opts.Quick, true)
 	DieNotNil(err, "failed to check apps status")
 	if len(cr.MissingBlobs) > 0 {
 		ui.Print()

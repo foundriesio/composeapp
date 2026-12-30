@@ -3,6 +3,7 @@ package composectl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/containerd/containerd/reference"
 	"github.com/containerd/platforms"
@@ -106,7 +107,7 @@ func checkAppsCmd(cmd *cobra.Command, args []string, opts *checkOptions, waterma
 		opts.SrcStorePath = &config.StoreRoot
 	}
 	cr, ui, _, err := checkApps(cmd.Context(), args, blobProvider,
-		watermark, watermarkInBytes, *opts.SrcStorePath, quietCheck, opts.Quick)
+		watermark, watermarkInBytes, *opts.SrcStorePath, quietCheck, opts.Quick, false)
 	DieNotNil(err, "failed to check apps status")
 
 	var ir InstallCheckResult
@@ -160,7 +161,8 @@ func checkApps(ctx context.Context,
 	watermarkInBytes bool,
 	srcStorePath string,
 	quiet bool,
-	quick bool) (*CheckAppResult, *compose.UsageInfo, []compose.App, error) {
+	quick bool,
+	forPull bool) (*CheckAppResult, *compose.UsageInfo, []compose.App, error) {
 
 	status, err := compose.CheckAppsStatus(ctx, config, appRefs,
 		compose.WithCheckRunning(false),
@@ -198,6 +200,12 @@ func checkApps(ctx context.Context,
 	// On a daemon whose images are installed into containerd, the layers to unpack are those without
 	// a snapshot, whether their blobs are in the store or not.
 	unpackSize, onCtrd, err := compose.CtrdUnpackSize(ctx, config, status.Apps, srcBlobProvider)
+	if forPull && errors.Is(err, os.ErrPermission) {
+		// A pull only writes to the store, which a user without access to containerd may own. The
+		// snapshots are unknown then: the install is sized as for `docker load`, by the layers to pull.
+		fmt.Println("No access to dockerd's containerd: the install is sized by the layers to pull")
+		err = nil
+	}
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to size the install into dockerd's containerd: %w", err)
 	}
