@@ -93,6 +93,25 @@ Set `DOCKER_HOST` to select a different daemon for both `composectl` and the
 Docker Compose commands it launches. The `--host/-H` parameter selects the daemon
 for operations using the Docker API.
 
+### Docker With The Containerd Image Store
+
+From Docker 29.1.3, when the daemon uses the containerd image store, the utility
+installs app images straight into the daemon's containerd instead of running
+`docker load`. Then:
+
+- The App store must be on the same filesystem as containerd's content store,
+  by default under `/var/lib/containerd`: an install hardlinks the layers.
+- `check`, `install`, `run`, `uninstall`, `rm` and `prune` need access to
+  containerd's socket, which only root has by default.
+- `pull` and `ls` do not. A user without that access can own the App store and
+  pull into it, while root installs and runs the apps. `pull` then says that it
+  has no access and estimates the space for the install from the layers it is
+  to fetch.
+
+When two users share the App store this way, the user who pulls creates the
+store and does all the pulls, and both pass the same `--store`: a pull by root
+leaves files in the store that the other user cannot replace.
+
 ### Authentication
 
 For a registry that requires authentication, log in using its hostname and the
